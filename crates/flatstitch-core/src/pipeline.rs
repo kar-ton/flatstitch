@@ -237,14 +237,18 @@ fn detect_all(
     Ok(results.into_iter().unzip())
 }
 
-/// Run `f` on a thread pool sized by `jobs` (0 = all cores).
+/// Run `f` on a thread pool sized by `jobs` (0 = all cores). The
+/// caller's `tracing` subscriber (possibly thread-local, as in the GUI
+/// job) stays in effect inside the pool - but only on the thread running
+/// `f`: events logged inside parallel iterators would not reach it.
 pub fn with_jobs<R: Send>(jobs: usize, f: impl FnOnce() -> R + Send) -> R {
     let mut builder = rayon::ThreadPoolBuilder::new();
     if jobs > 0 {
         builder = builder.num_threads(jobs);
     }
+    let dispatch = tracing::dispatcher::get_default(|d| d.clone());
     match builder.build() {
-        Ok(pool) => pool.install(f),
+        Ok(pool) => pool.install(|| tracing::dispatcher::with_default(&dispatch, f)),
         Err(_) => f(),
     }
 }

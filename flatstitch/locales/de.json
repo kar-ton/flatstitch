@@ -90,5 +90,18 @@
   "gui.settings.auto_orient_checkbox": "Ergebnis automatisch drehen (90/180)",
   "gui.background.transparent": "transparent",
   "pipeline.error.cancelled": "Das Zusammenfügen wurde abgebrochen.",
-  "pipeline.error.out_of_memory": "Nicht genug Speicher für die Leinwand (etwa {mb} MB benötigt). Geben Sie Speicher frei oder fügen Sie weniger Scans auf einmal zusammen."
+  "pipeline.error.out_of_memory": "Nicht genug Speicher für die Leinwand (etwa {mb} MB benötigt). Geben Sie Speicher frei oder fügen Sie weniger Scans auf einmal zusammen.",
+  "gui.progress.features": "Merkmalssuche: {done}/{total}",
+  "gui.progress.matching": "Paare vergleichen: {done}/{total}",
+  "gui.progress.layout": "Gruppe {group}/{groups} wird angeordnet...",
+  "gui.progress.compositing": "Gruppe {group}/{groups} wird überblendet: {done}/{total}",
+  "gui.progress.saving": "Gruppe {group}/{groups} wird gespeichert...",
+  "gui.action.cancel_button": "Abbrechen",
+  "gui.action.status_cancelling": "Wird abgebrochen...",
+  "gui.action.status_cancelled": "Abgebrochen",
+  "gui.list.remove_tooltip": "Aus der Liste entfernen",
+  "gui.dialog.warnings_title": "Mit Warnungen abgeschlossen",
+  "gui.background.white": "weiß",
+  "gui.background.black": "schwarz",
+  "gui.error.internal": "Interner Fehler: {error}"
 }

@@ -90,5 +90,18 @@
   "gui.settings.auto_orient_checkbox": "Ruota automaticamente il risultato (90/180)",
   "gui.background.transparent": "trasparente",
   "pipeline.error.cancelled": "L'unione è stata annullata.",
-  "pipeline.error.out_of_memory": "Memoria insufficiente per la tela (circa {mb} MB necessari). Libera memoria o unisci meno scansioni alla volta."
+  "pipeline.error.out_of_memory": "Memoria insufficiente per la tela (circa {mb} MB necessari). Libera memoria o unisci meno scansioni alla volta.",
+  "gui.progress.features": "Ricerca delle caratteristiche: {done}/{total}",
+  "gui.progress.matching": "Confronto delle coppie: {done}/{total}",
+  "gui.progress.layout": "Disposizione del gruppo {group}/{groups}...",
+  "gui.progress.compositing": "Fusione del gruppo {group}/{groups}: {done}/{total}",
+  "gui.progress.saving": "Salvataggio del gruppo {group}/{groups}...",
+  "gui.action.cancel_button": "Annulla",
+  "gui.action.status_cancelling": "Annullamento...",
+  "gui.action.status_cancelled": "Annullato",
+  "gui.list.remove_tooltip": "Rimuovi dall'elenco",
+  "gui.dialog.warnings_title": "Completato con avvisi",
+  "gui.background.white": "bianco",
+  "gui.background.black": "nero",
+  "gui.error.internal": "Errore interno: {error}"
 }

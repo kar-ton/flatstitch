@@ -90,5 +90,18 @@
   "gui.settings.auto_orient_checkbox": "Girar resultado automáticamente (90/180)",
   "gui.background.transparent": "transparente",
   "pipeline.error.cancelled": "Se canceló la unión.",
-  "pipeline.error.out_of_memory": "No hay memoria suficiente para el lienzo (se necesitan unos {mb} MB). Libere memoria o una menos escaneos a la vez."
+  "pipeline.error.out_of_memory": "No hay memoria suficiente para el lienzo (se necesitan unos {mb} MB). Libere memoria o una menos escaneos a la vez.",
+  "gui.progress.features": "Buscando características: {done}/{total}",
+  "gui.progress.matching": "Comparando pares: {done}/{total}",
+  "gui.progress.layout": "Distribuyendo el grupo {group}/{groups}...",
+  "gui.progress.compositing": "Fusionando el grupo {group}/{groups}: {done}/{total}",
+  "gui.progress.saving": "Guardando el grupo {group}/{groups}...",
+  "gui.action.cancel_button": "Cancelar",
+  "gui.action.status_cancelling": "Cancelando...",
+  "gui.action.status_cancelled": "Cancelado",
+  "gui.list.remove_tooltip": "Quitar de la lista",
+  "gui.dialog.warnings_title": "Terminado con advertencias",
+  "gui.background.white": "blanco",
+  "gui.background.black": "negro",
+  "gui.error.internal": "Error interno: {error}"
 }

@@ -90,5 +90,18 @@
   "gui.settings.auto_orient_checkbox": "Автоповорот результату (90/180)",
   "gui.background.transparent": "прозорий",
   "pipeline.error.cancelled": "Зшивання скасовано.",
-  "pipeline.error.out_of_memory": "Недостатньо пам'яті для полотна (потрібно близько {mb} МБ). Звільніть пам'ять або зшивайте менше сканів за раз."
+  "pipeline.error.out_of_memory": "Недостатньо пам'яті для полотна (потрібно близько {mb} МБ). Звільніть пам'ять або зшивайте менше сканів за раз.",
+  "gui.progress.features": "Пошук ознак: {done}/{total}",
+  "gui.progress.matching": "Порівняння пар: {done}/{total}",
+  "gui.progress.layout": "Розкладка групи {group}/{groups}...",
+  "gui.progress.compositing": "Змішування групи {group}/{groups}: {done}/{total}",
+  "gui.progress.saving": "Збереження групи {group}/{groups}...",
+  "gui.action.cancel_button": "Скасувати",
+  "gui.action.status_cancelling": "Скасування...",
+  "gui.action.status_cancelled": "Скасовано",
+  "gui.list.remove_tooltip": "Прибрати зі списку",
+  "gui.dialog.warnings_title": "Готово, але є попередження",
+  "gui.background.white": "білий",
+  "gui.background.black": "чорний",
+  "gui.error.internal": "Внутрішня помилка: {error}"
 }

@@ -1,0 +1,21 @@
+[package]
+name = "flatstitch-ui"
+description = "Universal (egui) interface of flatstitch: Linux fallback and the Windows GUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flatstitch-ui"
+path = "src/main.rs"
+
+[dependencies]
+flatstitch-app = { path = "../flatstitch-app" }
+flatstitch-core = { path = "../flatstitch-core" }
+flatstitch-i18n = { path = "../flatstitch-i18n" }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+rfd = "0.18"
+
+[lints]
+workspace = true

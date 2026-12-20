@@ -5,6 +5,8 @@ members = [
     "crates/flatstitch-i18n",
     "crates/flatstitch-launcher",
     "crates/flatstitch-cli",
+    "crates/flatstitch-app",
+    "crates/flatstitch-ui",
 ]
 
 [workspace.package]

@@ -1,0 +1,17 @@
+[package]
+name = "flatstitch-app"
+description = "Toolkit-independent GUI logic of flatstitch: settings, config, file list, background job"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+flatstitch-core = { path = "../flatstitch-core" }
+flatstitch-i18n = { path = "../flatstitch-i18n" }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }
+
+[lints]
+workspace = true
