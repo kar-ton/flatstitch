@@ -2,196 +2,167 @@
 
 *[Читати українською](README.uk.md)*
 
-A Linux tool (CLI + GUI) that stitches scanned images into one seamless
-TIFF. Functionally aimed at the same job as Microsoft ICE (Image Composite
-Editor), but deliberately narrowed to one specific case: **stitching flat
-scans**, not photo panoramas.
+A tool for Linux and Windows (CLI + GUI) that stitches scanned images
+into one seamless TIFF. Functionally aimed at the same job as Microsoft
+ICE (Image Composite Editor), but deliberately narrowed to one specific
+case: **stitching flat scans**, not photo panoramas.
 
 <img width="1080" height="866" alt="image" src="https://github.com/user-attachments/assets/15c7786c-d500-4b58-a92e-8f7a92970461" />
 <img width="1100" height="866" alt="зображення" src="https://github.com/user-attachments/assets/f5a2d447-8357-40d8-9ba6-512bf67390ad" />
 <img width="1089" height="856" alt="зображення" src="https://github.com/user-attachments/assets/3684462f-d351-43b2-80bf-4459fc7893ba" />
 
+Version 2 is a rewrite in Rust: one self-contained program instead of a
+Python environment, nothing is downloaded during installation, and it
+runs on Windows too. The stitching itself is the same as in 1.1.0 — every
+change is checked automatically against 1.1.0's results.
 
-There are two ways to run it, both built on the same core (the
-`flatstitch/` package):
-- **`flatstitch-gui`** (`flatstitch-gui.sh` from a source checkout) — a
-  full graphical interface: add scans (button or drag-and-drop), tune the
-  settings, hit "Stitch" and watch progress and the result right in the
-  window. It **adapts to your desktop**: native GTK3 on GNOME, Cinnamon,
-  XFCE, MATE and LXDE, native Qt5 on KDE Plasma and LXQt, and a
-  Tk interface everywhere else (see
-  [Choosing the interface](#choosing-the-graphical-interface)).
-- **`flatstitch.sh`** — a command-line version, handy for scripting and
+There are two ways to run it, both built on the same core:
+- **`flatstitch-gui`** — a full graphical interface: add scans (button or
+  drag-and-drop), tune the settings, hit "Stitch" and watch progress and
+  the result right in the window; a running job can be cancelled. On
+  Linux it **adapts to your desktop**: native GTK 4 on GNOME, Cinnamon,
+  XFCE, MATE and Budgie, native Qt 6 on KDE Plasma and LXQt, and a
+  built-in interface everywhere else (see
+  [Choosing the interface](#choosing-the-graphical-interface-linux)).
+- **`flatstitch`** — a command-line version, handy for scripting and
   batch processing.
 
 Available in 10 languages (auto-detected from your system locale, or
 choose explicitly): English, Ukrainian, Spanish, French, German,
 Portuguese (Brazil), Italian, Polish, Simplified Chinese, and Japanese.
 
-## Why not just "a clone of ICE"
+## Installing on Linux (.deb)
 
-ICE and most panorama software (Hugin, PTGui, etc.) are built for photos
-taken with a camera: there's perspective, lens distortion, parallax — so
-these programs fit a full homography between frames (a projective
-transform with "8 degrees of freedom") that can "tilt" an image like a
-trapezoid.
+Download the packages for your system from
+[Releases](https://github.com/kar-ton/flatstitch/releases) — the part
+after `~` in the file name says which one:
 
-A flatbed scan is a physically different situation: the sheet lies flat
-on the glass, so there's no perspective and no scale change between two
-neighboring scans — only a small rotation (if the sheet wasn't placed
-perfectly straight) and a translation. So flatstitch deliberately looks
-for a **rigid transform** (rotation + translation, scale always = 1),
-not a homography. This isn't simplification for its own sake: the same
-number of matched feature points gives a much more robust estimate when
-the model has fewer degrees of freedom, and the result geometrically
-cannot "skew" straight lines and text — which is exactly what most often
-ruins attempts to stitch scans with general-purpose panorama software.
-
-## Installing the .deb package (recommended)
-
-The simplest way on Linux Mint / Ubuntu is to install the prebuilt
-`flatstitch_1.1.0-1_all.deb` package:
+| File suffix | System |
+|---|---|
+| `~ubuntu24.04` | Ubuntu 24.04 and newer, Linux Mint 22 |
+| `~ubuntu22.04` | Ubuntu 22.04, Linux Mint 21 |
+| `~deb12` | Debian 12 |
 
 ```bash
-sudo apt install ./flatstitch_1.1.0-1_all.deb
+sudo apt install ./flatstitch_2.0.0-1~ubuntu24.04_amd64.deb \
+                 ./flatstitch-gtk_2.0.0-1~ubuntu24.04_amd64.deb
 ```
 
-This puts `flatstitch` (CLI) and `flatstitch-gui` (GUI) on your PATH,
-adds the app to your application menu (with an icon), and
-**automatically** creates a separate, isolated Python environment in
-`/opt/flatstitch/venv` and installs everything it needs there (OpenCV,
-NumPy, SciPy, etc.) — your system Python is never touched. This step
-needs internet access and can take a few minutes.
+| Package | What it is | When you need it |
+|---|---|---|
+| `flatstitch` | `flatstitch`, `flatstitch-gui`, the built-in interface, menu entry | always |
+| `flatstitch-gtk` | GTK 4 interface | GNOME, Cinnamon, XFCE, MATE, Budgie (installed automatically as recommended) |
+| `flatstitch-qt` | Qt 6 interface | KDE Plasma, LXQt |
 
-**If `apt install ./file.deb` reports it can't read the file** (a
-notice like `_apt` couldn't access it) — this happens because home
-directories are typically not readable by apt's unprivileged download
-user. It's usually harmless (apt falls back to reading it as root), but
-if the install genuinely fails, the most reliable fix is to install
-directly with dpkg instead:
+OpenCV is built into the program, so no image-processing libraries are
+pulled in. **Upgrading from 1.x:** just install over it; the old Python
+environment in `/opt/flatstitch` is removed automatically. Settings and
+the language choice (`~/.config/flatstitch/config.json`) are kept.
+
+Uninstalling:
 
 ```bash
-sudo dpkg -i ./flatstitch_1.1.0-1_all.deb
-sudo apt-get install -f -y   # pulls in any missing dependencies
+sudo apt remove flatstitch flatstitch-gtk flatstitch-qt
 ```
 
-**If you're behind a proxy** and dependency installation fails (you'll
-get an explicit message after the package installs — the package itself
-still installs successfully, it just won't work yet) — `postinst` first
-tries to pick up a proxy from apt's own configuration
-(`Acquire::http::Proxy`); if there isn't one, it prints a ready-to-run
-command. Either way, a proxy from your normal shell/`~/.bashrc` won't be
-visible here: `sudo`/`apt` run postinst scripts in a minimal, isolated
-environment, and even `sudo -E` doesn't change that. The manual command:
-
-```bash
-sudo http_proxy=http://HOST:PORT https_proxy=http://HOST:PORT \
-    /opt/flatstitch/venv/bin/pip install -r /opt/flatstitch/requirements.txt
-```
-
-Uninstalling (cleanly removes both the venv and the package):
-
-```bash
-sudo apt remove flatstitch
-```
+**If `apt install ./file.deb` reports it can't read the file** (`_apt`
+couldn't access it) — home directories are usually not readable by apt's
+download user. It's harmless: apt falls back to reading the file as root.
 
 **About the menu icon**: right after installing, some desktop shells
-(Cinnamon included) only pick up a brand-new application entry — icon
-included — on their next restart or login; this is normal desktop-shell
-behavior, not a sign anything went wrong. If it still shows a generic
-icon after logging back in, run `sudo update-icon-caches
-/usr/share/icons/hicolor` (or log out/in once more).
+(Cinnamon included) only pick up a brand-new application entry on their
+next restart or login; this is normal, not a sign anything went wrong.
 
-### Building the .deb from source
+## Installing on Windows
 
-If you change the code and want to rebuild the package, run the helper
-script from the repository root. It first copies the current sources into
-the packaging scaffold in `deb/flatstitch_1.1.0-1_all/` (so the package
-can't drift out of sync with the code), regenerates the checksums and
-builds the package:
+Download from [Releases](https://github.com/kar-ton/flatstitch/releases)
+either:
+- **`flatstitch-<version>-x64.msi`** — the installer: Program Files, a
+  Start menu entry, optionally a desktop shortcut and `flatstitch.exe` on
+  `PATH`, and "Open with → flatstitch" for TIFF/PNG/JPEG/BMP (it does not
+  take over the default program for any type). Uninstall from
+  *Settings → Apps*.
+- **`flatstitch-<version>-windows-x64.zip`** — portable: unpack anywhere
+  and run `flatstitch-gui.exe`; `flatstitch.exe` is the command-line
+  version.
 
-```bash
-sudo apt install fakeroot        # once, if you don't have it
-./build-deb.sh                   # -> flatstitch_1.1.0-1_all.deb
-```
+Windows 10 22H2 or 11, 64-bit. Nothing else needs to be installed.
 
-## Choosing the graphical interface
+**"Windows protected your PC" (SmartScreen).** The program is not signed
+with a paid code-signing certificate, so on first start Windows may show
+this warning for a newly downloaded file. Click **More info → Run
+anyway**. To check the file is the one published, compare its SHA-256
+(`Get-FileHash flatstitch-*.msi` in PowerShell) with `SHA256SUMS.txt`
+from the same release.
+
+Paths longer than 260 characters and non-Latin characters in file names
+(Cyrillic, CJK, ...) are supported.
+
+## Choosing the graphical interface (Linux)
 
 `flatstitch-gui` looks at the running desktop (`XDG_CURRENT_DESKTOP`, with
 `XDG_SESSION_DESKTOP` / `DESKTOP_SESSION` as fallbacks) and starts the
 matching interface:
 
-| Desktop | Interface | System package |
+| Desktop | Interface | Package |
 |---|---|---|
-| GNOME, Cinnamon, XFCE, MATE, LXDE, Budgie, Pantheon, Unity | GTK 3 | `python3-gi`, `gir1.2-gtk-3.0` |
-| KDE Plasma, LXQt, Deepin | Qt 5 | `python3-pyqt5` |
-| anything else (sway, i3, COSMIC, unknown, ...) | Tk (the original interface) | `python3-tk` |
+| GNOME, Cinnamon, XFCE, MATE, LXDE, Budgie, Pantheon, Unity | GTK 4 | `flatstitch-gtk` |
+| KDE Plasma, LXQt, Deepin | Qt 6 | `flatstitch-qt` |
+| anything else (sway, i3, COSMIC, unknown, ...) | built-in | included in `flatstitch` |
 
-If the preferred toolkit's bindings are not installed, it falls back to
-the other native one, and finally to Tk, so the GUI always starts. The
-`.deb` installs GTK support by default (`Recommends`) and Tk as a hard
-dependency; for KDE/LXQt add Qt with `sudo apt install python3-pyqt5`.
-
-All three interfaces offer the same features and share the same settings
-and language choice (`~/.config/flatstitch/config.json`). Override the
-automatic choice if you prefer another one:
+If the preferred interface is not installed or cannot start, it falls
+back to the other native one and finally to the built-in one, so the GUI
+always starts. All interfaces offer the same features and share the
+same settings and language choice (`~/.config/flatstitch/config.json`).
+Override the automatic choice if you prefer another one:
 
 ```bash
-flatstitch-gui --gui qt            # gtk | qt | tk | auto
-FLATSTITCH_GUI=tk flatstitch-gui   # same, via the environment
-flatstitch-gui --detect            # just print what would be used
+flatstitch-gui --gui qt            # gtk | qt | ui | auto ("tk" from 1.x means ui)
+FLATSTITCH_GUI=ui flatstitch-gui   # same, via the environment
+flatstitch-gui --detect            # just print what would be used, and why
 ```
 
 or set `"gui": "gtk"` in `~/.config/flatstitch/config.json`.
 
-## Installing from source (without the .deb)
+## Building from source
 
-If you'd rather not install system-wide, the unpacked `flatstitch/`
-folder from this repo runs entirely on its own through the wrapper
-scripts below, no dpkg/root needed.
-
-Requires Python 3.9+.
+You need Rust (via [rustup](https://rustup.rs)), CMake, Ninja, a C++
+compiler and libclang; on Debian/Ubuntu `packaging/ci/install-linux-deps.sh`
+installs everything, including the GTK 4 and Qt 6 development files.
 
 ```bash
-cd flatstitch
-pip install -r requirements.txt
-# or, if the system blocks the system-wide pip:
-pip install --break-system-packages -r requirements.txt
+packaging/opencv/build-opencv.sh   # once: static OpenCV 5 into .opencv/
+cargo build --release              # target/release/flatstitch, flatstitch-gui, ...
+cargo test --release
+packaging/deb/build-deb.sh         # the three .deb files into target/debian/
 ```
 
-The GUI additionally needs a system toolkit package (not installable via
-pip) — whichever matches your desktop, see
-[Choosing the interface](#choosing-the-graphical-interface):
+On Windows, in a *Developer PowerShell for VS*:
+`packaging/windows/build-opencv.ps1`, then `packaging/windows/build.ps1`
+(the `.zip`, and the `.msi` if the WiX 5 tool is installed).
+
+The parity tests compare the results with Python 1.1.0; they need the
+test scans and reference results, which are generated rather than stored
+in git:
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-3.0   # GTK  (GNOME, Cinnamon, XFCE, MATE, LXDE)
-sudo apt install python3-pyqt5               # Qt   (KDE Plasma, LXQt)
-sudo apt install python3-tk                  # Tk   (everything else / fallback)
+python3 -m venv .venv && .venv/bin/pip install -r tests/tools/requirements.txt
+.venv/bin/python tests/tools/gen_fixtures.py
+.venv/bin/python tests/tools/make_golden.py
 ```
 
-The GTK and Qt interfaces run under the *system* Python (that is where
-the distribution's bindings live) and call the Python that has
-OpenCV/NumPy installed — `venv/` next to the sources if it exists,
-otherwise the current interpreter — for the actual work. In a source
-checkout, either create `venv/` there
-(`python3 -m venv venv && venv/bin/pip install -r requirements.txt`) or
-install the requirements into the system Python.
-
-Drag-and-drop in the GUI is optional (the `tkinterdnd2` package from
-requirements.txt). Without it the GUI still works fully, just without
-drag-and-drop — add files with the "Add files..." button instead.
+Without them those tests are skipped. CI does all of this on every push.
 
 ## Quick start
 
-`flatstitch.sh` can be called from any directory — input/output paths
-are resolved relative to wherever you currently are, not the tool's own
-folder:
+`flatstitch` can be called from any directory — input/output paths are
+resolved relative to wherever you currently are:
 
 ```bash
-/path/to/flatstitch/flatstitch.sh scan1.png scan2.png scan3.png
+flatstitch scan1.png scan2.png scan3.png
 
 # or pass an entire folder of scans:
-/path/to/flatstitch/flatstitch.sh ./scans/
+flatstitch ./scans/
 ```
 
 **Where the result is saved:** if `-o` isn't given, the file is saved
@@ -201,21 +172,12 @@ already taken — an existing file is never silently overwritten). To set
 the path yourself:
 
 ```bash
-/path/to/flatstitch/flatstitch.sh ./scans/ -o /other/path/result.tiff
+flatstitch ./scans/ -o /other/path/result.tiff
 ```
 
 In the GUI, the "Save as" field is filled in automatically with the
 same path as soon as you add the first scans, and you're free to edit it
 or pick a different one via "Browse...".
-
-If you run it without the wrapper script, via `python3 -m`, you need to
-be inside the `flatstitch` folder itself (the one containing
-`requirements.txt`):
-
-```bash
-cd flatstitch
-python3 -m flatstitch.cli ./scans/
-```
 
 The order of files on the command line **doesn't matter** — the tool
 figures out on its own which scans border which, from shared features
@@ -331,35 +293,24 @@ resolve to no change. `--no-auto-orient` turns it off entirely.
 
 ## Performance and memory
 
-This isn't the first version of this section — it now reflects what
-changed after an external code review of the first version, and why.
-
-- **Memory no longer grows with the number of scans.** The first version
-  warped EVERY scan onto a FULL-size canvas before blending - for a
-  15000×15000 canvas that's ~645MB per scan, and for 50 scans that's
-  30+GB just for intermediate copies. Now each scan is warped only into
-  its own (much smaller) area and immediately added to a shared
-  accumulator - memory depends on canvas size plus the size of ONE scan,
-  not how many there are. In a test with 16 scans / a ~5400×4000 canvas,
-  peak usage was **~1.2 GB** (measured with `/usr/bin/time -v`).
-  Accumulators were also switched from float64 to float32 - half the
-  memory, with far more precision than 8/16-bit scans need.
-- **Not all originals are held in memory at once.** Each scan is loaded
-  from disk for feature search, then freed; for the actual stitching it's
-  loaded again, one at a time. That's one extra disk read per scan,
-  which for ordinary scan files is milliseconds — far cheaper than the
-  risk of running out of memory.
-- **Matching scan pairs can be parallelized** (`--jobs N`, GUI:
-  "Parallel processes"). Uses all CPU cores by default. This is exactly
-  the part that grows as n² with scan count, so the effect is more
-  noticeable for larger sets; for 2-3 scans (1-3 pairs) the tool simply
-  runs them sequentially in the same process, with no per-process
-  startup overhead.
-- **RANSAC stops early when it's safe to** (the standard adaptive
-  formula based on the current inlier ratio), instead of always running
-  a fixed 3000 iterations. Together with the interpolation change
-  (below), this gave ~20% speedup in testing even with no parallelism at
-  all.
+- **Memory does not grow with the number of scans.** Each scan is warped
+  only into its own area of the canvas and immediately added to shared
+  float32 accumulators, then freed, so memory depends on the canvas size
+  plus the size of *one* scan. Scans are read from disk again for
+  stitching instead of being kept in memory after feature search.
+- **Version 2 is faster than 1.1.0 and uses no more memory.** Measured on
+  the same machine with the same settings: 4 scans of 8 MP took 2.24 s
+  against 3.25 s in 1.1.0, at 95% of its peak memory; the small test sets
+  run about 2.5× faster at 68–77% of the memory.
+- **What runs in parallel** (`--jobs N`, GUI: "Parallel processes"; all
+  CPU cores by default): matching of scan pairs — the part that grows as
+  n² with scan count — warping and blending, and TIFF compression.
+  Feature detection goes one scan at a time (OpenCV parallelises SIFT
+  inside each scan): SIFT's scale pyramid is many times the size of the
+  scan, so detecting several at once would multiply peak memory.
+- **RANSAC stops early when it's safe to** (the standard adaptive formula
+  based on the current inlier ratio), instead of always running a fixed
+  3000 iterations.
 - **Interpolation defaults to `cubic`, not `lanczos4`.** Lanczos is
   sharper on photographs, but its wide kernel produces a noticeable
   "ringing" effect - faint halos around sharp edges, which on scans of
@@ -367,24 +318,6 @@ changed after an external code review of the first version, and why.
   lines. Cubic keeps nearly the same sharpness with much less ringing.
   `--interpolation lanczos4/linear/nearest` if you want a different
   trade-off.
-
-**Deliberately not done (yet):**
-- *Compiling RANSAC with numba (`@njit`)* would give extra speedup for a
-  single pair, but numba is a heavy, finicky-to-install dependency
-  (specific llvmlite versions, slow first-run compilation) for a tool
-  meant to stay a simple `pip install`. Parallelism across pairs (above)
-  gives a gain of the same order without that cost.
-- *A sparse Jacobian (`jac_sparsity`) for bundle adjustment on hundreds
-  of scans.* Worth a correction here: the suggestion this came from
-  referenced a parameter called `sparse_jacobian=True`, which doesn't
-  actually exist — the real `scipy.optimize.least_squares` parameter is
-  called `jac_sparsity`, and it expects an actual sparsity pattern that
-  has to be built correctly (which error affects which parameters). A
-  mistake in that pattern isn't just a performance issue but a risk of a
-  silently wrong result, so without thorough testing at that scale this
-  was deliberately left out for now. For a realistic number of scans
-  (single digits to a few dozen) the dense Jacobian is already fast
-  enough.
 
 ## Tips for a good result
 
@@ -405,7 +338,7 @@ changed after an external code review of the first version, and why.
 |---|---|
 | `-o, --output` | path to the output TIFF. Optional - defaults to `stitched.tiff` in the first input's folder |
 | `--detector sift\|orb` | feature detector; sift is more accurate, orb is faster |
-| `--jobs N` | number of processes for parallel pairwise scan matching. Default: all CPU cores |
+| `--jobs N` | number of worker threads (pair matching, blending, compression). Default: all CPU cores |
 | `--interpolation cubic\|linear\|lanczos4\|nearest` | interpolation method when rotating scans (see "Performance" above); default `cubic` |
 | `--downscale N` | shrink images by this factor only for feature search (speeds up very large scans, barely affects final stitching quality since stitching itself always happens at full resolution) |
 | `--min-inliers N` | how many agreeing points are needed to consider two scans linked (default 12; lower it if the overlap area has little detail) |
@@ -416,7 +349,7 @@ changed after an external code review of the first version, and why.
 | `--lang` | interface language; auto-detected from the system locale by default |
 | `-v` | verbose output (what matched what, how many inliers) |
 
-Full list: `./flatstitch.sh --help`
+Full list: `flatstitch --help` or `man flatstitch`
 
 ## If something goes wrong
 
@@ -433,31 +366,30 @@ Full list: `./flatstitch.sh --help`
 ## Adding a language
 
 Translations live in `flatstitch/locales/<code>.json` — plain JSON, one
-short key per UI string. To add a new language:
+short key per UI string; they are built into the programs. To add a new
+language:
 
 1. Copy `flatstitch/locales/en.json` to `<code>.json` (use the language's
    base code, e.g. `nl` for Dutch, or `pt_BR`-style for a regional
    variant).
 2. Translate every value; leave the `{placeholder}` names inside strings
    unchanged (they get filled in with numbers/paths/etc. at runtime).
-3. Register it in `SUPPORTED_LANGUAGES` in `flatstitch/i18n.py` (English
-   and native display names), and add `Name[<code>]=`/`Comment[<code>]=`
-   lines to the `.desktop` file if you're also updating the packaged
-   version.
-4. Sanity-check it: `python3 -c "from flatstitch import i18n; import json;
-   en=json.load(open('flatstitch/locales/en.json'));
-   x=json.load(open('flatstitch/locales/<code>.json'));
-   print(set(en)-set(x), set(x)-set(en))"` should print two empty sets.
+3. Register it in `SUPPORTED_LANGUAGES` in
+   `crates/flatstitch-i18n/src/lib.rs` (English and native display
+   names), and add `GenericName[<code>]=`/`Comment[<code>]=` lines to
+   `packaging/deb/flatstitch.desktop`.
+4. Check it: `cargo test -p flatstitch-i18n` fails if any key or
+   placeholder is missing or extra.
 
-Right-to-left languages (Arabic, Hebrew, etc.) aren't included yet -
-the Tk interface has no built-in RTL layout mirroring, so a good RTL experience
-needs some extra UI work beyond just translating strings. Contributions
-welcome.
+Right-to-left languages (Arabic, Hebrew, etc.) aren't included yet - a
+good RTL experience needs some UI work beyond translating strings.
+Contributions welcome.
 
 ## Limitations / possible future work
 
-- Built for small rotations (careful scanning). Sheets rotated by
-  90°/180° need to be oriented by hand first.
+- Built for careful scanning: small tilts, plus sheets turned by
+  90/180/270° (see "Output background and orientation"). The finished
+  sheet is only ever straightened by quarter turns.
 - All image pairs are compared against each other (O(n²)) - with
   `--jobs` this scales fine to dozens of scans; for hundreds, a
   candidate pre-filter (to avoid checking literally every pair) would be
@@ -466,8 +398,8 @@ welcome.
   full optimal-seam search (graph cut) - for document scans this is
   usually enough, but for tricky cases (fine text sitting exactly on the
   overlap boundary) true seam-carving would do better.
-- A sparse Jacobian for bundle adjustment on very large sets (hundreds of
-  scans) - see the explanation in "Performance" above.
+- Bundle adjustment uses a dense Jacobian - fast for single digits to a
+  few dozen scans; hundreds would want a sparse one.
 
 ## License
 

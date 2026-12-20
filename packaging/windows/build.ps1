@@ -13,20 +13,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Repo = (Resolve-Path "$PSScriptRoot/../..").Path
 if (-not $OpenCV) { $OpenCV = Join-Path $Repo ".opencv/opencv-5.0.0-static-msvc" }
-$lib = Join-Path $OpenCV "lib"
-if (-not (Test-Path $lib)) { throw "no OpenCV at $OpenCV (run build-opencv.ps1)" }
-
-# Point the opencv crate at the static build. The names carry the version
-# (opencv_core500.lib), so they are read from the folder instead of listed.
-$include = Get-ChildItem -Path (Join-Path $OpenCV "include") -Directory |
-    Where-Object { Test-Path (Join-Path $_.FullName "opencv2") } | Select-Object -First 1
-if (-not $include) { $include = Get-Item (Join-Path $OpenCV "include") }
-$libs = Get-ChildItem -Path $lib -Filter *.lib | ForEach-Object { "static=" + $_.BaseName }
-$env:OPENCV_INCLUDE_PATHS = $include.FullName
-$env:OPENCV_LINK_PATHS = $lib
-$env:OPENCV_LINK_LIBS = ($libs + @("ole32", "user32", "advapi32")) -join ","
-$env:OPENCV_DISABLE_PROBES = "pkg_config,cmake,vcpkg_cmake,vcpkg"
-Write-Host "OPENCV_LINK_LIBS=$($env:OPENCV_LINK_LIBS)"
+. (Join-Path $PSScriptRoot "opencv-env.ps1") -OpenCV $OpenCV
 
 Push-Location $Repo
 try {
@@ -58,6 +45,13 @@ try {
         ForEach-Object { $_ -replace ' \(\*\)', '' -replace ' \(proc-macro\)', '' } |
         Where-Object { $_ -notmatch '^flatstitch' } | Sort-Object -Unique |
         Set-Content -Encoding utf8 (Join-Path $dist "licenses/rust-crates.txt")
+    # Fonts embedded by egui: their licenses travel with them.
+    $meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
+    $fontPkg = $meta.packages | Where-Object { $_.name -eq "epaint_default_fonts" } | Select-Object -First 1
+    if (-not $fontPkg) { throw "epaint_default_fonts not found" }
+    $fonts = Join-Path (Split-Path $fontPkg.manifest_path) "fonts"
+    New-Item -ItemType Directory -Force -Path (Join-Path $dist "licenses/egui-fonts") | Out-Null
+    Copy-Item (Join-Path $fonts "*.txt") (Join-Path $dist "licenses/egui-fonts")
 } finally {
     Pop-Location
 }

@@ -1,0 +1,9 @@
+# Python v1.1.0 environment that produces tests/fixtures and tests/golden.
+# Pinned: with these versions tests/golden/*/golden.json is reproduced
+# byte for byte (checked 2026-12-20). OpenCV 5.0.0 matches the static
+# OpenCV of the Rust build (packaging/opencv/build-opencv.sh).
+opencv-python-headless==5.0.0.93
+numpy==2.5.5
+scipy==1.18.1
+tifffile==2026.12.12
+imagecodecs==2026.11.11

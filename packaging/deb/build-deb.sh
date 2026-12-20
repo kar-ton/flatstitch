@@ -7,17 +7,25 @@
 # only runtime dependencies are the toolkit and system libraries, which
 # dpkg-shlibdeps works out from the binaries.
 #
-#   packaging/deb/build-deb.sh [--no-build] [--out DIR]
+#   packaging/deb/build-deb.sh [--no-build] [--out DIR] [--suffix S] [--strict]
+#
+#   --suffix S  appended to the Debian revision, e.g. "~ubuntu22.04", so
+#               builds for different releases can sit in one GitHub release
+#   --strict    fail on lintian errors and warnings (CI)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 HERE="$ROOT/packaging/deb"
 OUT="$ROOT/target/debian"
 BUILD=1
+SUFFIX=""
+STRICT=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-build) BUILD=0 ;;
         --out) OUT=$2; shift ;;
+        --suffix) SUFFIX=$2; shift ;;
+        --strict) STRICT=1 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -30,7 +38,7 @@ done
 # 2.0.0-alpha.1 -> 2.0.0~alpha.1: "~" sorts before the final release.
 CRATE_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n1)
 UPSTREAM=${CRATE_VERSION/-/\~}
-VERSION="$UPSTREAM-1"
+VERSION="$UPSTREAM-1$SUFFIX"
 ARCH=$(dpkg --print-architecture)
 MAINTAINER=$(head -n1 "$HERE/maintainer")
 ICONS_SRC="$ROOT/packaging/icons/hicolor"
@@ -83,6 +91,19 @@ doc_files() {  # pkgdir pkgname crates...
             | grep -v '^flatstitch' | sort -u
     } > "$d/third-party/rust-crates.txt"
     chmod 644 "$d/third-party/rust-crates.txt"
+    # egui embeds fonts whose licenses must travel with them (OFL-1.1,
+    # Ubuntu Font Licence, ...): ship the font crate's license texts.
+    if printf '%s\n' "$@" | grep -qx flatstitch-ui; then
+        local fonts
+        fonts=$(cd "$ROOT" && cargo metadata --format-version 1 --locked | python3 -c '
+import json, sys, os
+for p in json.load(sys.stdin)["packages"]:
+    if p["name"] == "epaint_default_fonts":
+        print(os.path.join(os.path.dirname(p["manifest_path"]), "fonts"))')
+        [ -d "$fonts" ] || { echo "egui font licenses not found" >&2; exit 1; }
+        install -d "$d/third-party/egui-fonts"
+        install -m644 "$fonts"/*.txt "$d/third-party/egui-fonts/"
+    fi
     # Static OpenCV (TZ N-1) bundles libjpeg-turbo on purpose, and this is
     # not an upload to the Debian archive, so there are no bugs to close.
     install -d "$root/usr/share/lintian/overrides"
@@ -154,8 +175,8 @@ EOF
 finish "$P" flatstitch
 
 # ---- flatstitch-gtk / flatstitch-qt ------------------------------------
-toolkit_pkg() {  # name binary description...
-    local name=$1 bin=$2 short=$3 long=$4
+toolkit_pkg() {  # name binary short long extra-depends recommends
+    local name=$1 bin=$2 short=$3 long=$4 extra=$5 recommends=$6
     local P="$WORK/$name"
     install -d "$P/DEBIAN" "$P/usr/lib/flatstitch"
     install -m755 "$BIN/$bin" "$P/usr/lib/flatstitch/"
@@ -168,8 +189,9 @@ Version: $VERSION
 Section: graphics
 Priority: optional
 Architecture: $ARCH
-Depends: flatstitch (= $VERSION), $deps
-Installed-Size: @SIZE@
+Depends: flatstitch (= $VERSION), $deps$extra
+${recommends:+Recommends: $recommends
+}Installed-Size: @SIZE@
 Maintainer: $MAINTAINER
 Description: $short
  $long
@@ -181,10 +203,17 @@ EOF
 }
 toolkit_pkg flatstitch-gtk flatstitch-gtk "GTK 4 interface for flatstitch" \
     "Native GTK 4 window for flatstitch, used on GNOME, Cinnamon, XFCE,
- MATE and Budgie."
+ MATE and Budgie." "" ""
 toolkit_pkg flatstitch-qt flatstitch-qt "Qt 6 interface for flatstitch" \
-    "Native Qt 6 window for flatstitch, used on KDE Plasma and LXQt."
+    "Native Qt 6 window for flatstitch, used on KDE Plasma and LXQt." "" ""
 
 if command -v lintian >/dev/null; then
-    lintian --tag-display-limit 0 "$OUT"/*_"${VERSION}"_"${ARCH}".deb || true
+    if [ "$STRICT" = 1 ]; then
+        lintian --tag-display-limit 0 --fail-on error,warning "$OUT"/*_"${VERSION}"_"${ARCH}".deb
+    else
+        lintian --tag-display-limit 0 "$OUT"/*_"${VERSION}"_"${ARCH}".deb || true
+    fi
+elif [ "$STRICT" = 1 ]; then
+    echo "lintian is required with --strict" >&2
+    exit 1
 fi

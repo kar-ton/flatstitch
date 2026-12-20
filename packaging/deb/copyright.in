@@ -49,7 +49,8 @@ Copyright: their respective authors
 License: MIT or Apache-2.0 or BSD or Zlib or ISC or Unicode-3.0 or OFL-1.1
  Each crate, its version and license are listed in
  third-party/rust-crates.txt. The fonts embedded by egui are under the
- SIL Open Font License 1.1 and the Ubuntu Font Licence 1.0.
+ SIL Open Font License 1.1, the Ubuntu Font Licence 1.0 and MIT; their
+ texts are in third-party/egui-fonts/.
 
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a
