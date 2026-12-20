@@ -11,8 +11,8 @@ use flatstitch_app::settings::{
     cpu_count, BACKGROUNDS, COMPRESSIONS, DETECTORS, DOWNSCALE_RANGE, DOWNSCALE_STEP,
     INTERPOLATIONS, JOBS_RANGE, MIN_INLIERS_RANGE, SHARPEN_RANGE, SHARPEN_STEP,
 };
-use flatstitch_app::thumbs::{PreviewLoader, RESULT_SIZE, THUMB_SIZE};
-use flatstitch_app::{job, Config, FileList, Job, JobEvent, Settings};
+use flatstitch_app::thumbs::THUMB_SIZE;
+use flatstitch_app::{job, Config, Controller, Dialog, Update};
 use flatstitch_core::preview::Rgb8;
 use flatstitch_core::Background;
 use flatstitch_i18n::t;
@@ -28,32 +28,14 @@ enum Picked {
     Output(PathBuf),
 }
 
-struct Dialog {
-    title: String,
-    body: String,
-}
-
 struct FlatstitchUi {
-    cfg: Config,
-    settings: Settings,
-    files: FileList,
-    output: String,
+    c: Controller,
     thumbs: HashMap<PathBuf, TextureHandle>,
-    loader: PreviewLoader,
-    job: Option<Job>,
-    progress: f32,
-    status: String,
-    log: String,
     tab: Tab,
-    written: Vec<PathBuf>,
     result_preview: Option<TextureHandle>,
     result_preview_failed: bool,
     dialogs: Vec<Dialog>,
     picker: Option<Receiver<Picked>>,
-    /// Settings as last written to the config (G-8: saved on change).
-    saved_settings: Settings,
-    /// The output field holds a generated default name.
-    output_is_auto: bool,
 }
 
 fn background_label(b: Background) -> String {
@@ -107,56 +89,21 @@ impl FlatstitchUi {
     fn new(cc: &eframe::CreationContext<'_>, cfg: Config, initial: Vec<PathBuf>) -> Self {
         install_fallback_fonts(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
-        let mut ui = FlatstitchUi {
-            settings: Settings::from_config(&cfg),
-            saved_settings: Settings::from_config(&cfg),
-            output_is_auto: false,
-            cfg,
-            files: FileList::default(),
-            output: String::new(),
+        let mut c = Controller::new(cfg, move || ctx.request_repaint());
+        c.add_paths(&initial);
+        FlatstitchUi {
+            c,
             thumbs: HashMap::new(),
-            loader: PreviewLoader::new(move || ctx.request_repaint()),
-            job: None,
-            progress: 0.0,
-            status: t!("gui.action.status_ready"),
-            log: String::new(),
             tab: Tab::Log,
-            written: Vec::new(),
             result_preview: None,
             result_preview_failed: false,
             dialogs: Vec::new(),
             picker: None,
-        };
-        ui.add_paths(&initial);
-        ui
-    }
-
-    fn add_paths(&mut self, paths: &[PathBuf]) {
-        let added = self.files.add_paths(paths);
-        for p in &added {
-            self.loader.request(p.clone(), THUMB_SIZE);
         }
-        // As in v1.1.0: suggest the default name once files are added.
-        if !added.is_empty() && self.output.trim().is_empty() {
-            self.set_auto_output();
-        }
-    }
-
-    /// Fill the output field with the next free default name (F-11).
-    fn set_auto_output(&mut self) {
-        let p = flatstitch_core::pipeline::default_output_path(self.files.items());
-        self.output = p.display().to_string();
-        self.output_is_auto = true;
     }
 
     fn running(&self) -> bool {
-        self.job.is_some()
-    }
-
-    fn save_config(&mut self) {
-        self.settings.write_to(&mut self.cfg);
-        let _ = self.cfg.save_default();
-        self.saved_settings = self.settings.clone();
+        self.c.running()
     }
 
     fn pick_async(
@@ -178,117 +125,32 @@ impl FlatstitchUi {
         self.picker = Some(rx);
     }
 
-    fn start(&mut self, ctx: &egui::Context) {
-        if let Some((title, body)) = flatstitch_app::validate(&self.files) {
-            self.dialogs.push(Dialog { title, body });
-            return;
+    fn start(&mut self) {
+        if self.c.start() {
+            self.result_preview = None;
+            self.result_preview_failed = false;
+            self.tab = Tab::Log;
         }
-        self.save_config();
-        let inputs = self.files.items().to_vec();
-        if self.output.trim().is_empty() {
-            self.set_auto_output();
-        }
-        let output = flatstitch_app::resolve_output(&self.output, &inputs);
-        self.log.clear();
-        self.written.clear();
-        self.result_preview = None;
-        self.result_preview_failed = false;
-        self.progress = 0.0;
-        self.status = t!("gui.action.status_processing");
-        self.tab = Tab::Log;
-        let c = ctx.clone();
-        self.job = Some(Job::start(inputs, output, &self.settings, move || {
-            c.request_repaint()
-        }));
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.picker {
             match rx.try_recv() {
                 Ok(Picked::Files(v)) => {
                     self.picker = None;
-                    self.add_paths(&v);
+                    self.c.add_paths(&v);
                 }
                 Ok(Picked::Output(p)) => {
                     self.picker = None;
-                    self.output = p.display().to_string();
-                    self.output_is_auto = false;
+                    self.c.set_output(&p.display().to_string());
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.picker = None,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-
-        let mut finished = None;
-        if let Some(job) = &self.job {
-            for ev in job.poll() {
-                match ev {
-                    JobEvent::Log { text, .. } => {
-                        self.log.push_str(&text);
-                        self.log.push('\n');
-                    }
-                    JobEvent::Progress { fraction, text } => {
-                        self.progress = fraction;
-                        if !job.is_cancelling() {
-                            self.status = text;
-                        }
-                    }
-                    JobEvent::Finished(o) => finished = Some(o),
-                }
-            }
-        }
-        if let Some(o) = finished {
-            self.job = None;
-            match o.result {
-                Ok(paths) => {
-                    // An automatic name now exists: move on to the next free
-                    // one so a second run never overwrites silently.
-                    if self.output_is_auto {
-                        self.set_auto_output();
-                    }
-                    self.progress = 1.0;
-                    self.status = t!("gui.action.status_done");
-                    if let Some(first) = paths.first() {
-                        self.loader.request(first.clone(), RESULT_SIZE);
-                    }
-                    self.written = paths;
-                    self.tab = Tab::Result;
-                    if !o.warnings.is_empty() {
-                        self.dialogs.push(Dialog {
-                            title: t!("gui.dialog.warnings_title"),
-                            body: o.warnings.join("\n\n"),
-                        });
-                    }
-                }
-                Err(_) if o.cancelled => {
-                    self.progress = 0.0;
-                    self.status = t!("gui.action.status_cancelled");
-                }
-                Err(e) => {
-                    self.status = t!("gui.action.status_error");
-                    self.log.push_str(&t!("cli.error.prefix", error = &e));
-                    self.log.push('\n');
-                    self.dialogs.push(Dialog {
-                        title: t!("gui.dialog.stitch_failed_title"),
-                        body: e,
-                    });
-                }
-            }
-        }
-    }
-
-    fn poll_previews(&mut self, ctx: &egui::Context) {
-        for (path, r) in self.loader.poll() {
-            let is_result = self.written.first() == Some(&path);
-            match r {
-                Ok(img) if is_result => {
-                    self.result_preview = Some(ctx.load_texture(
-                        "result",
-                        to_color_image(&img),
-                        TextureOptions::LINEAR,
-                    ));
-                }
-                Ok(img) => {
+        for u in self.c.poll() {
+            match u {
+                Update::Thumb(path, img) => {
                     let tex = ctx.load_texture(
                         path.display().to_string(),
                         to_color_image(&img),
@@ -296,19 +158,20 @@ impl FlatstitchUi {
                     );
                     self.thumbs.insert(path, tex);
                 }
-                Err(_) if is_result => self.result_preview_failed = true,
-                Err(e) => {
-                    // As in v1.1.0: unreadable files leave the list with a message.
-                    self.files.remove(&path);
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    self.dialogs.push(Dialog {
-                        title: t!("gui.dialog.read_error_title"),
-                        body: format!("{name}: {e}"),
-                    });
+                Update::Removed(path) => {
+                    self.thumbs.remove(&path);
                 }
+                Update::ResultPreview(Ok(img)) => {
+                    self.result_preview = Some(ctx.load_texture(
+                        "result",
+                        to_color_image(&img),
+                        TextureOptions::LINEAR,
+                    ));
+                }
+                Update::ResultPreview(Err(_)) => self.result_preview_failed = true,
+                Update::Finished { show_result: true } => self.tab = Tab::Result,
+                Update::Dialog(d) => self.dialogs.push(d),
+                Update::Log(_) | Update::Progress | Update::Output | Update::Finished { .. } => {}
             }
         }
     }
@@ -341,12 +204,12 @@ impl FlatstitchUi {
                     });
                 }
                 if ui.button(t!("gui.toolbar.clear_list")).clicked() {
-                    self.files.clear();
+                    self.c.clear();
                     self.thumbs.clear();
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(self.files.count_text());
+                ui.label(self.c.files.count_text());
             });
         });
         ui.horizontal(|ui| {
@@ -369,10 +232,7 @@ impl FlatstitchUi {
                     });
                 ui.label(t!("gui.settings.language_label"));
                 if let Some(code) = chosen {
-                    flatstitch_app::switch_language(&mut self.cfg, code);
-                    if !self.running() {
-                        self.status = t!("gui.action.status_ready");
-                    }
+                    self.c.switch_language(code);
                 }
             });
         });
@@ -394,14 +254,14 @@ impl FlatstitchUi {
                 .max_height(ui.available_height().max(150.0) * 0.45)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    if self.files.is_empty() {
+                    if self.c.files.is_empty() {
                         ui.add_space(40.0);
                         ui.vertical_centered(|ui| ui.label(t!("gui.body.drop_hint_with_dnd")));
                         ui.add_space(40.0);
                         return;
                     }
                     let mut remove = None;
-                    for p in self.files.items() {
+                    for p in self.c.files.items() {
                         ui.horizontal(|ui| {
                             let size = egui::vec2(THUMB_SIZE.0 as f32, THUMB_SIZE.1 as f32);
                             match self.thumbs.get(p) {
@@ -431,7 +291,7 @@ impl FlatstitchUi {
                         ui.separator();
                     }
                     if let Some(p) = remove {
-                        self.files.remove(&p);
+                        self.c.remove(&p);
                         self.thumbs.remove(&p);
                     }
                 });
@@ -439,7 +299,7 @@ impl FlatstitchUi {
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
-        let s = &mut self.settings;
+        let s = &mut self.c.settings;
         ui.horizontal(|ui| {
             ui.label(t!("gui.settings.detector_label"));
             egui::ComboBox::from_id_salt("detector")
@@ -513,19 +373,20 @@ impl FlatstitchUi {
             ui.label(t!("gui.output.label"));
             let browse = t!("gui.output.browse_button");
             let w = ui.available_width() - ui.spacing().interact_size.x - 60.0;
+            let mut output = self.c.output().to_owned();
             let edit = ui.add_enabled(
                 !self.running(),
-                egui::TextEdit::singleline(&mut self.output).desired_width(w.max(100.0)),
+                egui::TextEdit::singleline(&mut output).desired_width(w.max(100.0)),
             );
             if edit.changed() {
-                self.output_is_auto = false;
+                self.c.set_output(&output);
             }
             if ui
                 .add_enabled(!self.running(), egui::Button::new(browse))
                 .clicked()
             {
                 let title = t!("gui.dialog.save_as_title");
-                let start = flatstitch_app::resolve_output(&self.output, self.files.items());
+                let start = self.c.output_suggestion();
                 self.pick_async(&ctx, move || {
                     let mut d = rfd::FileDialog::new()
                         .set_title(title)
@@ -542,7 +403,7 @@ impl FlatstitchUi {
         });
         ui.horizontal(|ui| {
             if self.running() {
-                let cancelling = self.job.as_ref().is_some_and(Job::is_cancelling);
+                let cancelling = self.c.is_cancelling();
                 if ui
                     .add_enabled(
                         !cancelling,
@@ -550,26 +411,23 @@ impl FlatstitchUi {
                     )
                     .clicked()
                 {
-                    if let Some(j) = &self.job {
-                        j.cancel();
-                    }
-                    self.status = t!("gui.action.status_cancelling");
+                    self.c.cancel();
                 }
             } else {
                 let stitch =
                     egui::Button::new(RichText::new(t!("gui.action.stitch_button")).strong())
                         .fill(ui.visuals().selection.bg_fill);
                 if ui.add(stitch).clicked() {
-                    self.start(&ctx);
+                    self.start();
                 }
             }
             let status_w = 220.0;
             ui.add(
-                egui::ProgressBar::new(self.progress)
+                egui::ProgressBar::new(self.c.progress)
                     .desired_width((ui.available_width() - status_w).max(80.0))
                     .animate(self.running()),
             );
-            ui.label(&self.status);
+            ui.label(&self.c.status);
         });
     }
 
@@ -586,7 +444,7 @@ impl FlatstitchUi {
                     .stick_to_bottom(true)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let mut text = self.log.as_str();
+                        let mut text = self.c.log.as_str();
                         ui.add(
                             egui::TextEdit::multiline(&mut text)
                                 .font(egui::TextStyle::Monospace)
@@ -599,16 +457,17 @@ impl FlatstitchUi {
                     .id_salt("result")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        if self.written.is_empty() {
+                        if self.c.written.is_empty() {
                             ui.label(t!("gui.result.placeholder"));
                             return;
                         }
-                        ui.label(flatstitch_app::saved_text(&self.written));
+                        ui.label(flatstitch_app::saved_text(&self.c.written));
                         if ui.button(t!("gui.result.open_folder_button")).clicked() {
-                            if let Err(e) = job::open_containing_folder(&self.written[0]) {
+                            if let Err(e) = job::open_containing_folder(&self.c.written[0]) {
                                 self.dialogs.push(Dialog {
                                     title: t!("gui.dialog.result_folder_title"),
                                     body: e.to_string(),
+                                    kind: flatstitch_app::DialogKind::Error,
                                 });
                             }
                         }
@@ -656,8 +515,7 @@ impl FlatstitchUi {
 impl eframe::App for FlatstitchUi {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.poll();
-        self.poll_previews(&ctx);
+        self.poll(&ctx);
 
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -666,8 +524,8 @@ impl eframe::App for FlatstitchUi {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if !dropped.is_empty() && !self.running() {
-            self.add_paths(&dropped);
+        if !dropped.is_empty() {
+            self.c.add_paths(&dropped);
         }
 
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(t!("gui.window_title")));
@@ -683,8 +541,8 @@ impl eframe::App for FlatstitchUi {
         });
         self.dialogs(&ctx);
         // Save on change, but not on every frame of a drag.
-        if self.settings != self.saved_settings && !ctx.input(|i| i.pointer.any_down()) {
-            self.save_config();
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.c.save_settings();
         }
         if self.picker.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -692,10 +550,7 @@ impl eframe::App for FlatstitchUi {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if let Some(j) = &self.job {
-            j.cancel();
-        }
-        self.save_config();
+        self.c.shutdown();
     }
 }
 

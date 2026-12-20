@@ -91,3 +91,47 @@ fn cancel_stops_without_output() {
     assert!(outcome.result.is_err());
     assert!(!out.exists());
 }
+
+#[test]
+fn controller_never_overwrites_the_automatic_output() {
+    use flatstitch_app::{Config, Controller, Update};
+    let Some(inputs) = fixture("grid4_rgb8") else {
+        eprintln!("skipped: no fixtures");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("fs-ctl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copies: Vec<PathBuf> = inputs
+        .iter()
+        .map(|p| {
+            let d = dir.join(p.file_name().unwrap());
+            std::fs::copy(p, &d).unwrap();
+            d
+        })
+        .collect();
+    let mut c = Controller::new(Config::default(), || {});
+    assert_eq!(c.add_paths(&copies).len(), 4);
+    assert!(c.output().ends_with("stitched.tiff"));
+    for round in 0..2 {
+        assert!(c.start());
+        let t0 = Instant::now();
+        'wait: loop {
+            for u in c.poll() {
+                if let Update::Finished { show_result } = u {
+                    assert!(show_result);
+                    break 'wait;
+                }
+            }
+            assert!(t0.elapsed() < Duration::from_secs(120));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let expect = if round == 0 {
+            "stitched.tiff"
+        } else {
+            "stitched_2.tiff"
+        };
+        assert!(c.written[0].ends_with(expect), "{:?}", c.written);
+    }
+    assert!(c.output().ends_with("stitched_3.tiff"));
+    std::fs::remove_dir_all(&dir).ok();
+}

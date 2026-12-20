@@ -3,12 +3,14 @@
 //! previews, languages. Each GUI (egui, GTK, Qt) is a thin view on this.
 
 pub mod config;
+pub mod controller;
 pub mod files;
 pub mod job;
 pub mod settings;
 pub mod thumbs;
 
 pub use config::Config;
+pub use controller::{Controller, Dialog, DialogKind, Update};
 pub use files::FileList;
 pub use job::{Job, JobEvent, LogLevel, Outcome};
 pub use settings::Settings;
