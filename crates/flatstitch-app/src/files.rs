@@ -12,7 +12,7 @@ pub struct FileList {
 
 /// Absolute, symlink-resolved form of `p` when possible.
 fn normalise(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| {
+    dunce::canonicalize(p).unwrap_or_else(|_| {
         if p.is_absolute() {
             p.to_path_buf()
         } else {

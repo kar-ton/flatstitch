@@ -170,12 +170,15 @@ jobs:
           $ErrorActionPreference = "Stop"
           $exe = "target/windows/flatstitch/flatstitch.exe"
           & $exe --version
-          & $exe --lang en tests/fixtures/grid4_rgb8 -o "$env:RUNNER_TEMP/out.tiff"
-          if ($LASTEXITCODE -or -not (Test-Path "$env:RUNNER_TEMP/out.tiff")) { throw "stitch failed" }
+          $log = & $exe --lang en tests/fixtures/grid4_rgb8 2>&1 | Out-String
+          Write-Host $log
+          if ($LASTEXITCODE -or -not (Test-Path tests/fixtures/grid4_rgb8/stitched.tiff)) { throw "stitch failed" }
+          # paths shown to the user must not carry the \\?\ prefix
+          if ($log.Contains('\\?\')) { throw "verbatim path prefix in output" }
           # W-6: Cyrillic/CJK and a path past 260 characters
           $deep = "\\?\$env:RUNNER_TEMP\" + ((1..6 | ForEach-Object { "скани_スキャン_$_" + ("x" * 40) }) -join "\")
           New-Item -ItemType Directory -Force -Path $deep | Out-Null
-          Copy-Item tests/fixtures/grid4_rgb8/* $deep
+          Copy-Item tests/fixtures/grid4_rgb8/*.png $deep
           $plain = $deep.Substring(4)
           Write-Host "path length: $($plain.Length)"
           & $exe --lang en $plain

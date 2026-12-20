@@ -19,6 +19,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+dunce = "1"
 nalgebra = "0.33"
 rayon = "1.10"
 serde = { version = "1", features = ["derive"] }

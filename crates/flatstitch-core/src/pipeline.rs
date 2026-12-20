@@ -139,7 +139,7 @@ pub fn default_output_path(inputs: &[PathBuf]) -> PathBuf {
         .first()
         .map(PathBuf::as_path)
         .unwrap_or(Path::new("."));
-    let first = std::fs::canonicalize(first).unwrap_or_else(|_| first.to_path_buf());
+    let first = dunce::canonicalize(first).unwrap_or_else(|_| first.to_path_buf());
     let folder = first.parent().map(Path::to_path_buf).unwrap_or_default();
     let candidate = folder.join("stitched.tiff");
     if !candidate.exists() {

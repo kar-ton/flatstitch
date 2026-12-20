@@ -1198,6 +1198,7 @@ dependencies = [
 name = "flatstitch-app"
 version = "2.0.0-alpha.1"
 dependencies = [
+ "dunce",
  "flatstitch-core",
  "flatstitch-i18n",
  "serde_json",
@@ -1222,6 +1223,7 @@ dependencies = [
 name = "flatstitch-core"
 version = "2.0.0-alpha.1"
 dependencies = [
+ "dunce",
  "flate2",
  "flatstitch-i18n",
  "glob",
