@@ -1,0 +1,8 @@
+# Link the static OpenCV 5 built by packaging/opencv/build-opencv.sh
+# (into .opencv/). Variables already set in the environment win, so CI
+# or packaging/opencv/env.sh can point elsewhere (e.g. vcpkg on Windows).
+[env]
+OPENCV_INCLUDE_PATHS = { value = ".opencv/opencv-5.0.0-static/include/opencv5", relative = true }
+OPENCV_LINK_PATHS = { value = ".opencv/opencv-5.0.0-static/lib", relative = true }
+OPENCV_LINK_LIBS = "static=opencv_features,static=opencv_imgcodecs,static=opencv_imgproc,static=opencv_geometry,static=opencv_flann,static=opencv_core,static=liblibjpeg-turbo,static=liblibpng,static=liblibtiff,static=ipphal,static=zlib,static=ippiw,static=ippicv,stdc++,dl,m,pthread,rt"
+OPENCV_DISABLE_PROBES = "pkg_config,cmake,vcpkg_cmake,vcpkg"

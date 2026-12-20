@@ -1,0 +1,25 @@
+[package]
+name = "flatstitch-core"
+description = "Rigid-transform stitcher for flat scanned image tiles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+nalgebra.workspace = true
+opencv = { version = "0.102", default-features = false, features = ["imgproc", "imgcodecs", "features"] }
+rayon.workspace = true
+weezl = "0.1"
+flate2 = "1"
+flatstitch-i18n = { path = "../flatstitch-i18n" }
+tracing.workspace = true
+glob = "0.3"
+
+[dev-dependencies]
+tiff = { version = "0.11", default-features = false, features = ["lzw", "deflate"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

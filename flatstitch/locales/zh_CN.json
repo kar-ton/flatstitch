@@ -88,5 +88,7 @@
   "cli.help.no_auto_orient": "不自动旋转拼接完成的图纸。默认情况下，画布会按 90 度的倍数旋转，使大多数扫描件保持扫描时的方向——当某张图纸在扫描仪玻璃上放歪（侧放）时很有用。如果所有扫描件方向本来就一致，此选项不产生任何影响。",
   "pipeline.log.auto_oriented": "多数扫描件相对于参考扫描件是侧放的 - 正在将结果旋转 {degrees} 度",
   "gui.settings.auto_orient_checkbox": "自动旋转结果（90/180）",
-  "gui.background.transparent": "透明"
+  "gui.background.transparent": "透明",
+  "pipeline.error.cancelled": "拼接已取消。",
+  "pipeline.error.out_of_memory": "画布内存不足（大约需要 {mb} MB）。请释放内存或一次拼接更少的扫描图。"
 }

@@ -88,5 +88,7 @@
   "cli.help.no_auto_orient": "完成した用紙を自動回転しません。既定では、大半のスキャンがスキャン時と同じ向きになるよう、キャンバスを90度単位で回転します（用紙をガラス面に横向きに置いてしまった場合に便利）。すべてのスキャンの向きが既に揃っている場合、この設定は何も影響しません。",
   "pipeline.log.auto_oriented": "大半のスキャンが基準スキャンに対して横向きでした - 結果を{degrees}度回転します",
   "gui.settings.auto_orient_checkbox": "結果を自動回転（90/180）",
-  "gui.background.transparent": "透明"
+  "gui.background.transparent": "透明",
+  "pipeline.error.cancelled": "結合はキャンセルされました。",
+  "pipeline.error.out_of_memory": "キャンバス用のメモリが不足しています（約 {mb} MB 必要）。メモリを空けるか、一度に結合するスキャンを減らしてください。"
 }

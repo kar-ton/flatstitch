@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/flatstitch-core",
+    "crates/flatstitch-i18n",
+    "crates/flatstitch-launcher",
+    "crates/flatstitch-cli",
+]
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+
+[workspace.dependencies]
+nalgebra = "0.33"
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

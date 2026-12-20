@@ -88,5 +88,7 @@
   "cli.help.no_auto_orient": "Das fertige Blatt nicht automatisch drehen. Standardmäßig wird die Leinwand um ein Vielfaches von 90 Grad gedreht, damit die meisten Scans so herauskommen, wie sie gescannt wurden - nützlich, wenn ein Blatt seitlich auf dem Glas lag. Ohne Wirkung, wenn alle Scans schon übereinstimmen.",
   "pipeline.log.auto_oriented": "Die meisten Scans lagen gegenüber dem Referenzscan seitlich - das Ergebnis wird um {degrees}° gedreht",
   "gui.settings.auto_orient_checkbox": "Ergebnis automatisch drehen (90/180)",
-  "gui.background.transparent": "transparent"
+  "gui.background.transparent": "transparent",
+  "pipeline.error.cancelled": "Das Zusammenfügen wurde abgebrochen.",
+  "pipeline.error.out_of_memory": "Nicht genug Speicher für die Leinwand (etwa {mb} MB benötigt). Geben Sie Speicher frei oder fügen Sie weniger Scans auf einmal zusammen."
 }

@@ -1,0 +1,17 @@
+[package]
+name = "flatstitch-launcher"
+description = "flatstitch-gui: starts the GUI that fits the running desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flatstitch-gui"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

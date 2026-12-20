@@ -88,5 +88,7 @@
   "cli.help.no_auto_orient": "Não girar automaticamente a folha final. Por padrão a tela é girada em um múltiplo de 90 graus para que a maioria das digitalizações saia na orientação em que foram digitalizadas - útil quando uma folha foi colocada de lado no vidro. Sem efeito se todas as digitalizações já concordam.",
   "pipeline.log.auto_oriented": "A maioria das digitalizações estava de lado em relação à de referência - girando o resultado em {degrees}°",
   "gui.settings.auto_orient_checkbox": "Girar resultado automaticamente (90/180)",
-  "gui.background.transparent": "transparente"
+  "gui.background.transparent": "transparente",
+  "pipeline.error.cancelled": "A junção foi cancelada.",
+  "pipeline.error.out_of_memory": "Memória insuficiente para a tela (cerca de {mb} MB necessários). Libere memória ou junte menos digitalizações por vez."
 }
