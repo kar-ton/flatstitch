@@ -2,6 +2,9 @@
 //! as the Linux fallback when neither GTK nor Qt fits (TZ §4.3). All
 //! behaviour lives in `flatstitch-app`; this file only draws it.
 
+// W-2: no console window behind the GUI on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};

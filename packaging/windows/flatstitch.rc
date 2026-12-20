@@ -1,0 +1,33 @@
+// Windows resources of every flatstitch executable: icon, manifest and
+// version information. FS_DESCRIPTION / FS_FILENAME / FS_VERSION /
+// FS_VERSION_NUM come from build.rs (packaging/windows/resources.rs).
+#include <winver.h>
+
+1 ICON "flatstitch.ico"
+1 24 "flatstitch.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION FS_VERSION_NUM
+PRODUCTVERSION FS_VERSION_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "flatstitch"
+      VALUE "FileDescription", FS_DESCRIPTION
+      VALUE "FileVersion", FS_VERSION
+      VALUE "InternalName", FS_FILENAME
+      VALUE "LegalCopyright", "MIT License"
+      VALUE "OriginalFilename", FS_FILENAME
+      VALUE "ProductName", "flatstitch"
+      VALUE "ProductVersion", FS_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

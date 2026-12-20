@@ -6,3 +6,9 @@ OPENCV_INCLUDE_PATHS = { value = ".opencv/opencv-5.0.0-static/include/opencv5", 
 OPENCV_LINK_PATHS = { value = ".opencv/opencv-5.0.0-static/lib", relative = true }
 OPENCV_LINK_LIBS = "static=opencv_features,static=opencv_imgcodecs,static=opencv_imgproc,static=opencv_geometry,static=opencv_flann,static=opencv_core,static=liblibjpeg-turbo,static=liblibpng,static=liblibtiff,static=ipphal,static=zlib,static=ippiw,static=ippicv,stdc++,dl,m,pthread,rt"
 OPENCV_DISABLE_PROBES = "pkg_config,cmake,vcpkg_cmake,vcpkg"
+
+# Windows: static C runtime, so the .exe needs no Visual C++ redistributable
+# (OpenCV is built with BUILD_WITH_STATIC_CRT=ON to match, see
+# packaging/windows/build-opencv.ps1).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

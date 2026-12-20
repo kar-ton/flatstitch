@@ -4,6 +4,9 @@
 //! `flatstitch-gui --detect` prints what would be used and exits;
 //! `FLATSTITCH_DEBUG=1` reports the choice on stderr.
 
+// W-2: no console window behind the GUI on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -79,8 +82,32 @@ fn config_path() -> Option<PathBuf> {
     Some(base.join("flatstitch").join("config.json"))
 }
 
+const USAGE: &str = "\
+Usage: flatstitch-gui [--gui gtk|qt|ui] [--detect] [FILE|FOLDER...]
+
+Starts the flatstitch window in the interface that suits the desktop:
+GTK on GNOME, Cinnamon, XFCE, MATE and Budgie, Qt on KDE Plasma and LXQt,
+the built-in one elsewhere. Files and folders given are added to the list.
+
+  --gui gtk|qt|ui  use this interface (also FLATSTITCH_GUI, or \"gui\" in
+                   the config file); falls back when it cannot start
+  --detect         print the interface that would be used, and why
+  -h, --help       print this help
+  -V, --version    print the version
+
+The command-line stitcher is `flatstitch` (see flatstitch --help).
+";
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if argv.iter().any(|a| a == "-V" || a == "--version") {
+        println!("flatstitch-gui {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let (requested, rest) =
         requested_from(&argv, std::env::var("FLATSTITCH_GUI").ok(), config_gui());
     let tokens = desktop_tokens(|v| std::env::var(v).ok());

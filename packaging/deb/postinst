@@ -1,0 +1,15 @@
+#!/bin/sh
+# flatstitch 1.x kept a Python virtual environment in /opt/flatstitch that
+# dpkg does not know about (it was created by the old postinst). Remove it
+# on upgrade (TZ D-2). Menu and icon caches are refreshed by dpkg triggers.
+set -e
+
+case "$1" in
+    configure)
+        if [ -n "$2" ] && dpkg --compare-versions "$2" lt 2.0~; then
+            rm -rf /opt/flatstitch
+        fi
+        ;;
+esac
+
+exit 0

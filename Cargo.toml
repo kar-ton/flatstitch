@@ -27,6 +27,15 @@ tracing = "0.1"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# Debug builds (clippy, quick checks): line tables for our own crates
+# only. Full debug info for OpenCV/GTK/egui made target/ several GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
+strip = true
