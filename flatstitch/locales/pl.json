@@ -88,5 +88,20 @@
   "cli.help.no_auto_orient": "Nie obracaj automatycznie gotowego arkusza. Domyślnie płótno jest obracane o wielokrotność 90 stopni, aby większość skanów wyszła w orientacji, w jakiej je zeskanowano - przydatne, gdy arkusz położono na szybie bokiem. Bez efektu, jeśli wszystkie skany już się zgadzają.",
   "pipeline.log.auto_oriented": "Większość skanów leżała bokiem względem skanu odniesienia - obracam wynik o {degrees}°",
   "gui.settings.auto_orient_checkbox": "Automatyczny obrót wyniku (90/180)",
-  "gui.background.transparent": "przezroczyste"
+  "gui.background.transparent": "przezroczyste",
+  "pipeline.error.cancelled": "Zszywanie zostało anulowane.",
+  "pipeline.error.out_of_memory": "Za mało pamięci na płótno (potrzeba około {mb} MB). Zwolnij pamięć lub zszywaj mniej skanów naraz.",
+  "gui.progress.features": "Wyszukiwanie cech: {done}/{total}",
+  "gui.progress.matching": "Porównywanie par: {done}/{total}",
+  "gui.progress.layout": "Układanie grupy {group}/{groups}...",
+  "gui.progress.compositing": "Łączenie grupy {group}/{groups}: {done}/{total}",
+  "gui.progress.saving": "Zapisywanie grupy {group}/{groups}...",
+  "gui.action.cancel_button": "Anuluj",
+  "gui.action.status_cancelling": "Anulowanie...",
+  "gui.action.status_cancelled": "Anulowano",
+  "gui.list.remove_tooltip": "Usuń z listy",
+  "gui.dialog.warnings_title": "Zakończono z ostrzeżeniami",
+  "gui.background.white": "biały",
+  "gui.background.black": "czarny",
+  "gui.error.internal": "Błąd wewnętrzny: {error}"
 }

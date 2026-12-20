@@ -88,5 +88,20 @@
   "cli.help.no_auto_orient": "Ne pas faire pivoter automatiquement la feuille finale. Par défaut, le canevas est tourné d'un multiple de 90 degrés pour que la plupart des numérisations ressortent dans l'orientation où elles ont été numérisées - utile quand une feuille a été posée de côté sur la vitre. Sans effet si toutes les numérisations concordent déjà.",
   "pipeline.log.auto_oriented": "La plupart des numérisations étaient de côté par rapport à la référence - rotation du résultat de {degrees}°",
   "gui.settings.auto_orient_checkbox": "Rotation automatique du résultat (90/180)",
-  "gui.background.transparent": "transparent"
+  "gui.background.transparent": "transparent",
+  "pipeline.error.cancelled": "L'assemblage a été annulé.",
+  "pipeline.error.out_of_memory": "Mémoire insuffisante pour le canevas (environ {mb} Mo nécessaires). Libérez de la mémoire ou assemblez moins de numérisations à la fois.",
+  "gui.progress.features": "Recherche de points caractéristiques : {done}/{total}",
+  "gui.progress.matching": "Comparaison des paires : {done}/{total}",
+  "gui.progress.layout": "Disposition du groupe {group}/{groups}...",
+  "gui.progress.compositing": "Fusion du groupe {group}/{groups} : {done}/{total}",
+  "gui.progress.saving": "Enregistrement du groupe {group}/{groups}...",
+  "gui.action.cancel_button": "Annuler",
+  "gui.action.status_cancelling": "Annulation...",
+  "gui.action.status_cancelled": "Annulé",
+  "gui.list.remove_tooltip": "Retirer de la liste",
+  "gui.dialog.warnings_title": "Terminé avec des avertissements",
+  "gui.background.white": "blanc",
+  "gui.background.black": "noir",
+  "gui.error.internal": "Erreur interne : {error}"
 }

@@ -1,0 +1,235 @@
+//! `flatstitch` command line (port of `flatstitch/cli.py`, TZ C-1 ... C-5).
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::builder::PossibleValuesParser;
+use clap::{value_parser, Arg, ArgAction, ArgMatches, Command};
+use flatstitch_core::inputs::gather_input_paths;
+use flatstitch_core::pipeline::default_output_path;
+use flatstitch_core::{stitch, Observer, StitchOptions};
+use flatstitch_i18n::{t, SUPPORTED_LANGUAGES};
+use tracing::{error, info, Level};
+
+/// Marker line for scripts and older frontends: one per written file.
+const WRITTEN_MARKER: &str = "__FLATSTITCH_WRITTEN__:";
+
+fn build_command() -> Command {
+    let mut langs: Vec<&'static str> = SUPPORTED_LANGUAGES.iter().map(|l| l.0).collect();
+    langs.sort_unstable();
+    let opt = |name: &'static str, help: String| Arg::new(name).long(name).help(help);
+    Command::new("flatstitch")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about(t!("cli.description"))
+        .arg(
+            Arg::new("inputs")
+                .num_args(1..)
+                .required(true)
+                .help(t!("cli.help.inputs")),
+        )
+        .arg(opt("output", t!("cli.help.output")).short('o'))
+        .arg(
+            opt("detector", t!("cli.help.detector"))
+                .value_parser(["sift", "orb"])
+                .default_value("sift"),
+        )
+        .arg(
+            opt("match-ratio", t!("cli.help.match_ratio"))
+                .value_parser(value_parser!(f64))
+                .default_value("0.75"),
+        )
+        .arg(
+            opt("reproj-thresh", t!("cli.help.reproj_thresh"))
+                .value_parser(value_parser!(f64))
+                .default_value("3.0"),
+        )
+        .arg(
+            opt("min-inliers", t!("cli.help.min_inliers"))
+                .value_parser(value_parser!(usize))
+                .default_value("12"),
+        )
+        .arg(
+            opt("max-features", t!("cli.help.max_features"))
+                .value_parser(value_parser!(usize))
+                .default_value("8000"),
+        )
+        .arg(
+            opt("downscale", t!("cli.help.downscale"))
+                .value_parser(value_parser!(f64))
+                .default_value("1.0"),
+        )
+        .arg(opt("no-bundle-adjust", t!("cli.help.no_bundle_adjust")).action(ArgAction::SetTrue))
+        .arg(
+            opt("sharpen-power", t!("cli.help.sharpen_power"))
+                .value_parser(value_parser!(f64))
+                .default_value("6.0"),
+        )
+        .arg(
+            opt("interpolation", t!("cli.help.interpolation"))
+                .value_parser(["cubic", "linear", "lanczos4", "nearest"])
+                .default_value("cubic"),
+        )
+        .arg(
+            opt("compression", t!("cli.help.compression"))
+                .value_parser(["lzw", "zlib", "none"])
+                .default_value("lzw"),
+        )
+        .arg(
+            opt("background", t!("cli.help.background"))
+                .value_parser(["transparent", "white", "black"])
+                .default_value("transparent"),
+        )
+        .arg(opt("no-auto-orient", t!("cli.help.no_auto_orient")).action(ArgAction::SetTrue))
+        .arg(
+            opt("ref-index", t!("cli.help.ref_index"))
+                .value_parser(value_parser!(usize))
+                .default_value("0"),
+        )
+        .arg(opt("jobs", t!("cli.help.jobs")).value_parser(value_parser!(usize)))
+        .arg(opt("lang", t!("cli.help.lang")).value_parser(PossibleValuesParser::new(langs)))
+        .arg(
+            Arg::new("verbose")
+                .short('v')
+                .long("verbose")
+                .action(ArgAction::SetTrue)
+                .help(t!("cli.help.verbose")),
+        )
+}
+
+/// `--lang` must be known before the (localised) help is built, so scan
+/// for it first, tolerating anything else on the command line.
+fn prescan_lang(args: &[String]) -> Option<&str> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--lang" {
+            return it.next().map(String::as_str);
+        }
+        if let Some(v) = a.strip_prefix("--lang=") {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn options(m: &ArgMatches) -> StitchOptions {
+    let s = |k: &str| {
+        m.get_one::<String>(k)
+            .map(String::as_str)
+            .unwrap_or_default()
+    };
+    // Values come from closed value lists, so parsing cannot fail.
+    StitchOptions {
+        detector: s("detector").parse().unwrap_or_default(),
+        match_ratio: *m.get_one("match-ratio").unwrap_or(&0.75),
+        reproj_thresh: *m.get_one("reproj-thresh").unwrap_or(&3.0),
+        min_inliers: *m.get_one("min-inliers").unwrap_or(&12),
+        max_features: *m.get_one("max-features").unwrap_or(&8000),
+        downscale: *m.get_one("downscale").unwrap_or(&1.0),
+        bundle_adjustment: !m.get_flag("no-bundle-adjust"),
+        sharpen_power: *m.get_one("sharpen-power").unwrap_or(&6.0),
+        compression: s("compression").parse().unwrap_or_default(),
+        ref_index: *m.get_one("ref-index").unwrap_or(&0),
+        background: s("background").parse().unwrap_or_default(),
+        interpolation: s("interpolation").parse().unwrap_or_default(),
+        auto_orient: !m.get_flag("no-auto-orient"),
+        jobs: m.get_one::<usize>("jobs").copied().unwrap_or(0),
+    }
+}
+
+/// Prints the marker line for every written file as soon as it exists.
+struct Cli;
+impl Observer for Cli {
+    fn written(&self, path: &Path) {
+        println!("{WRITTEN_MARKER}{}", path.display());
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    flatstitch_i18n::set_language(prescan_lang(&args[1..]));
+
+    let m = match build_command().try_get_matches_from(&args) {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = e.print();
+            // clap uses 2 for usage errors and 0 for --help/--version.
+            return ExitCode::from(e.exit_code() as u8);
+        }
+    };
+
+    tracing_subscriber::fmt()
+        .with_max_level(if m.get_flag("verbose") {
+            Level::DEBUG
+        } else {
+            Level::INFO
+        })
+        .without_time()
+        .with_target(false)
+        .with_level(false)
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        .init();
+
+    let raw: Vec<String> = m
+        .get_many::<String>("inputs")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    let paths = gather_input_paths(&raw);
+    if paths.len() < 2 {
+        error!("{}", t!("cli.error.too_few_images"));
+        return ExitCode::from(1);
+    }
+    info!("{}", t!("cli.found_images", n = paths.len()));
+    for p in &paths {
+        info!("  - {}", p.display());
+    }
+
+    let output: PathBuf = match m.get_one::<String>("output") {
+        Some(o) if !o.is_empty() => PathBuf::from(o),
+        _ => {
+            let o = default_output_path(&paths);
+            info!("{}", t!("cli.output_default", path = o.display()));
+            o
+        }
+    };
+
+    match stitch(&paths, &output, &options(&m), &Cli) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            error!("{}", t!("cli.error.prefix", error = e));
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lang_prescan() {
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(prescan_lang(&v(&["a", "--lang", "uk"])), Some("uk"));
+        assert_eq!(prescan_lang(&v(&["--lang=de", "a"])), Some("de"));
+        assert_eq!(prescan_lang(&v(&["a", "b"])), None);
+    }
+
+    #[test]
+    fn defaults_match_v1() {
+        let m = build_command()
+            .try_get_matches_from(["flatstitch", "a", "b"])
+            .unwrap();
+        let o = options(&m);
+        let d = StitchOptions::default();
+        assert_eq!(o.detector, d.detector);
+        assert_eq!(o.match_ratio, d.match_ratio);
+        assert_eq!(o.min_inliers, d.min_inliers);
+        assert_eq!(o.sharpen_power, d.sharpen_power);
+        assert_eq!(o.background, d.background);
+        assert_eq!(o.compression, d.compression);
+        assert!(o.bundle_adjustment && o.auto_orient);
+        build_command().debug_assert();
+    }
+}

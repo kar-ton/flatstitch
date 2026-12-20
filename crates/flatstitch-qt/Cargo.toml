@@ -1,0 +1,28 @@
+[package]
+name = "flatstitch-qt"
+description = "flatstitch: Qt 6 Widgets interface (KDE, LXQt)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "flatstitch-qt"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+flatstitch-app = { path = "../flatstitch-app" }
+flatstitch-core = { path = "../flatstitch-core" }
+flatstitch-i18n = { path = "../flatstitch-i18n" }
+cxx = "1"
+
+[build-dependencies]
+cxx-build = "1"
+pkg-config = "0.3"
+
+# Not the workspace lints: the C++ bridge needs `unsafe extern "C++"`.
+# `unsafe_code` stays denied everywhere else in this crate.
+[lints.rust]
+unsafe_code = "deny"

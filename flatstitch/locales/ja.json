@@ -88,5 +88,20 @@
   "cli.help.no_auto_orient": "完成した用紙を自動回転しません。既定では、大半のスキャンがスキャン時と同じ向きになるよう、キャンバスを90度単位で回転します（用紙をガラス面に横向きに置いてしまった場合に便利）。すべてのスキャンの向きが既に揃っている場合、この設定は何も影響しません。",
   "pipeline.log.auto_oriented": "大半のスキャンが基準スキャンに対して横向きでした - 結果を{degrees}度回転します",
   "gui.settings.auto_orient_checkbox": "結果を自動回転（90/180）",
-  "gui.background.transparent": "透明"
+  "gui.background.transparent": "透明",
+  "pipeline.error.cancelled": "結合はキャンセルされました。",
+  "pipeline.error.out_of_memory": "キャンバス用のメモリが不足しています（約 {mb} MB 必要）。メモリを空けるか、一度に結合するスキャンを減らしてください。",
+  "gui.progress.features": "特徴点を検索中: {done}/{total}",
+  "gui.progress.matching": "ペアを比較中: {done}/{total}",
+  "gui.progress.layout": "グループ {group}/{groups} を配置中...",
+  "gui.progress.compositing": "グループ {group}/{groups} を合成中: {done}/{total}",
+  "gui.progress.saving": "グループ {group}/{groups} を保存中...",
+  "gui.action.cancel_button": "キャンセル",
+  "gui.action.status_cancelling": "キャンセル中...",
+  "gui.action.status_cancelled": "キャンセルしました",
+  "gui.list.remove_tooltip": "リストから削除",
+  "gui.dialog.warnings_title": "警告付きで完了しました",
+  "gui.background.white": "白",
+  "gui.background.black": "黒",
+  "gui.error.internal": "内部エラー: {error}"
 }

@@ -1,0 +1,39 @@
+.TH FLATSTITCH-GUI 1 "2026-12-20" "flatstitch 2.0" "User Commands"
+.SH NAME
+flatstitch-gui \- graphical interface of flatstitch
+.SH SYNOPSIS
+.B flatstitch-gui
+[\fB\-\-gui\fR gtk|qt|ui] [\fB\-\-detect\fR] [\fIFILE\fR|\fIFOLDER\fR...]
+.SH DESCRIPTION
+Opens the flatstitch window in the interface that suits the desktop:
+GTK on GNOME, Cinnamon, XFCE, MATE and Budgie (package
+\fBflatstitch\-gtk\fR), Qt on KDE Plasma and LXQt (package
+\fBflatstitch\-qt\fR), and the built\-in interface everywhere else or when
+the preferred one is not installed or cannot start.
+Files and folders given on the command line are added to the list.
+.SH OPTIONS
+.TP
+.BR \-\-gui " " gtk|qt|ui
+Use this interface. The same choice can be made with the
+\fBFLATSTITCH_GUI\fR environment variable or the \fB"gui"\fR key of the
+configuration file.
+.TP
+.B \-\-detect
+Print the interface that would be used and why, then exit.
+.TP
+.BR \-h ", " \-\-help
+Print help.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.SH ENVIRONMENT
+.TP
+.B FLATSTITCH_GUI
+gtk, qt, ui or auto.
+.TP
+.B FLATSTITCH_DEBUG
+When set, print which interface was chosen.
+.SH FILES
+.I ~/.config/flatstitch/config.json
+.SH SEE ALSO
+.BR flatstitch (1)

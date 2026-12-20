@@ -1,0 +1,9 @@
+flatstitch (@VERSION@) unstable; urgency=medium
+
+  * Rewritten in Rust: one static program instead of a Python virtual
+    environment; nothing is downloaded during installation.
+  * Native interfaces split into flatstitch-gtk (GTK 4) and flatstitch-qt
+    (Qt 6); flatstitch-gui picks one by desktop, with a built-in fallback.
+  * Stitching can be cancelled; progress is shown per stage.
+
+ -- @MAINTAINER@  @DATE@

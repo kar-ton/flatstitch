@@ -1,0 +1,120 @@
+<!--
+  flatstitch installer (W-4), WiX Toolset 5. Built by build.ps1, which
+  passes: Version (numeric), Dist (folder with the exe files), Icon,
+  LicenseRtf.
+  Features: program files + Start menu (required), desktop shortcut and
+  flatstitch.exe on PATH (optional), "Open with" for TIFF/PNG/JPEG/BMP.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="flatstitch" Manufacturer="flatstitch" Version="$(var.Version)"
+           UpgradeCode="6aba0cda-8ce4-4435-a986-3936ffc7bed4" Scope="perMachine"
+           Compressed="yes">
+    <!-- Pre-releases share the numeric MSI version (2.0.0-alpha.N -> 2.0.0):
+         replace instead of installing side by side. Expect WiX warning ICE61. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of flatstitch is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="FlatstitchIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="FlatstitchIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/kar-ton/flatstitch" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="flatstitch">
+        <Directory Id="LicensesFolder" Name="licenses" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="Main" Title="flatstitch" Level="1" AllowAbsent="no"
+             Description="The program and its Start menu entry.">
+      <ComponentGroupRef Id="ProgramFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="OpenWith" />
+    </Feature>
+    <Feature Id="DesktopShortcut" Title="Desktop shortcut" Level="1000"
+             Description="A flatstitch icon on the desktop.">
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+    <Feature Id="AddToPath" Title="Add flatstitch.exe to PATH" Level="1000"
+             Description="Run the command-line stitcher from any terminal.">
+      <ComponentRef Id="PathEntry" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="ProgramFiles" Directory="INSTALLFOLDER">
+      <Component>
+        <File Id="GuiExe" Source="$(var.Dist)\flatstitch-gui.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Source="$(var.Dist)\flatstitch-ui.exe" />
+      </Component>
+      <Component>
+        <File Id="CliExe" Source="$(var.Dist)\flatstitch.exe" />
+      </Component>
+      <Component>
+        <File Source="$(var.Dist)\LICENSE.txt" />
+      </Component>
+      <Component>
+        <File Source="$(var.Dist)\README.md" />
+      </Component>
+      <Component>
+        <File Source="$(var.Dist)\README.uk.md" />
+      </Component>
+      <Files Directory="LicensesFolder" Include="$(var.Dist)\licenses\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut Id="StartMenuEntry" Name="flatstitch" Description="Stitch flat scanned images"
+                Target="[INSTALLFOLDER]flatstitch-gui.exe" WorkingDirectory="INSTALLFOLDER"
+                Icon="FlatstitchIcon" />
+      <RegistryValue Root="HKLM" Key="Software\flatstitch" Name="StartMenu" Type="integer"
+                     Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder">
+      <Shortcut Id="DesktopEntry" Name="flatstitch" Target="[INSTALLFOLDER]flatstitch-gui.exe"
+                WorkingDirectory="INSTALLFOLDER" Icon="FlatstitchIcon" />
+      <RegistryValue Root="HKLM" Key="Software\flatstitch" Name="Desktop" Type="integer"
+                     Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="PathEntry" Directory="INSTALLFOLDER">
+      <Environment Id="PathAdd" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set"
+                   System="yes" Permanent="no" />
+      <RegistryValue Root="HKLM" Key="Software\flatstitch" Name="Path" Type="integer"
+                     Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- "Open with" for images: an application registration listed in each
+         type's OpenWithList; nothing becomes the default handler. -->
+    <Component Id="OpenWith" Directory="INSTALLFOLDER">
+      <RegistryKey Root="HKLM" Key="Software\Classes\Applications\flatstitch-gui.exe">
+        <RegistryValue Name="FriendlyAppName" Type="string" Value="flatstitch" />
+        <RegistryValue Key="shell\open\command" Type="string"
+                       Value="&quot;[INSTALLFOLDER]flatstitch-gui.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="[INSTALLFOLDER]flatstitch-gui.exe,0" />
+        <RegistryValue Key="SupportedTypes" Name=".tif" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".tiff" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".png" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".jpg" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".jpeg" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".bmp" Type="string" Value="" />
+      </RegistryKey>
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.tif\OpenWithList\flatstitch-gui.exe" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.tiff\OpenWithList\flatstitch-gui.exe" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.png\OpenWithList\flatstitch-gui.exe" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jpg\OpenWithList\flatstitch-gui.exe" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jpeg\OpenWithList\flatstitch-gui.exe" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.bmp\OpenWithList\flatstitch-gui.exe" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\flatstitch" Name="OpenWith" Type="integer"
+                     Value="1" KeyPath="yes" />
+    </Component>
+  </Fragment>
+</Wix>

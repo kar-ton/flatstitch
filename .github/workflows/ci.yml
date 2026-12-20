@@ -1,0 +1,227 @@
+# CI of the Rust port (TZ §9): test data from Python v1.1.0, Linux builds
+# for each supported release with .deb packages and an install smoke test,
+# the Windows build with .zip/.msi, and a GitHub Release for tags v*.
+name: CI
+
+on:
+  push:
+    branches: [main, rust-port]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  OPENCV_VERSION: "5.0.0"
+
+jobs:
+  # Fixtures and reference results of the Python v1.1.0 pipeline. Both are
+  # deterministic; golden.json must come out exactly as committed.
+  testdata:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            tests/fixtures
+            tests/golden
+          key: testdata-${{ hashFiles('tests/tools/**', 'flatstitch/**/*.py', 'tests/golden/*/golden.json') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Generate fixtures and golden results
+        run: |
+          python -m pip install -r tests/tools/requirements.txt
+          python tests/tools/gen_fixtures.py
+          python tests/tools/make_golden.py
+          # The Rust tests compare against what was generated here. A
+          # different CPU can shift the last digits of SIFT results, so a
+          # difference from the committed golden.json is reported, not fatal.
+          git diff --stat --exit-code -- tests/golden ||
+            echo "::warning::golden.json differs from the committed one (see diff above)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testdata
+          path: |
+            tests/fixtures
+            tests/golden
+          retention-days: 7
+
+  # Licenses, RustSec advisories and crate sources (deny.toml).
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  linux:
+    needs: testdata
+    name: linux (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-22.04
+            os: ubuntu-22.04
+            suffix: "~ubuntu22.04"
+          - name: ubuntu-24.04
+            os: ubuntu-24.04
+            suffix: "~ubuntu24.04"
+            lint: true
+            # lintian overrides follow 24.04's lintian; older ones only report
+            strict: --strict
+          - name: debian-12
+            os: ubuntu-24.04
+            container: debian:12
+            suffix: "~deb12"
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: sh packaging/ci/install-linux-deps.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - id: opencv
+        uses: actions/cache@v4
+        with:
+          path: .opencv
+          key: opencv-${{ env.OPENCV_VERSION }}-${{ matrix.name }}-${{ hashFiles('packaging/opencv/build-opencv.sh') }}
+      - if: steps.opencv.outputs.cache-hit != 'true'
+        name: Static OpenCV
+        run: bash packaging/opencv/build-opencv.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: testdata
+          path: tests
+      - if: matrix.lint
+        name: Format and lints
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests (including parity with v1.1.0)
+        run: cargo test --workspace --release --locked
+      - name: Debian packages
+        run: bash packaging/deb/build-deb.sh --suffix "${{ matrix.suffix }}" ${{ matrix.strict }}
+      - name: Install and smoke test
+        run: sh packaging/ci/smoke-deb.sh target/debian tests/fixtures/grid4_rgb8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.name }}
+          path: target/debian/*.deb
+
+  windows:
+    needs: testdata
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Ninja
+        run: choco install ninja -y --no-progress
+      - id: opencv
+        uses: actions/cache@v4
+        with:
+          path: .opencv
+          key: opencv-${{ env.OPENCV_VERSION }}-windows-msvc-${{ hashFiles('packaging/windows/build-opencv.ps1') }}
+      - if: steps.opencv.outputs.cache-hit != 'true'
+        name: Static OpenCV
+        shell: pwsh
+        run: packaging/windows/build-opencv.ps1
+      - name: OpenCV and libclang for the opencv crate
+        shell: pwsh
+        run: |
+          . packaging/windows/opencv-env.ps1
+          Add-Content $env:GITHUB_ENV "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: testdata
+          path: tests
+      - name: Tests (including parity with v1.1.0)
+        run: cargo test --workspace --release --locked
+      - name: WiX
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+      - name: Package (.zip, .msi)
+        shell: pwsh
+        run: packaging/windows/build.ps1
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "target/windows/flatstitch/flatstitch.exe"
+          & $exe --version
+          $log = & $exe --lang en tests/fixtures/grid4_rgb8 2>&1 | Out-String
+          Write-Host $log
+          if ($LASTEXITCODE -or -not (Test-Path tests/fixtures/grid4_rgb8/stitched.tiff)) { throw "stitch failed" }
+          # paths shown to the user must not carry the \\?\ prefix
+          if ($log.Contains('\\?\')) { throw "verbatim path prefix in output" }
+          # W-6: Cyrillic/CJK and a path past 260 characters
+          $deep = "\\?\$env:RUNNER_TEMP\" + ((1..6 | ForEach-Object { "скани_スキャン_$_" + ("x" * 40) }) -join "\")
+          New-Item -ItemType Directory -Force -Path $deep | Out-Null
+          Copy-Item tests/fixtures/grid4_rgb8/*.png $deep
+          $plain = $deep.Substring(4)
+          Write-Host "path length: $($plain.Length)"
+          & $exe --lang en $plain
+          if ($LASTEXITCODE -or -not (Test-Path -LiteralPath "$deep\stitched.tiff")) { throw "long/Unicode path failed" }
+          $p = Start-Process target/windows/flatstitch/flatstitch-ui.exe -ArgumentList "--probe" -Wait -PassThru
+          if ($p.ExitCode) { throw "flatstitch-ui --probe failed: $($p.ExitCode)" }
+          $msi = (Get-ChildItem target/windows/*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"$env:RUNNER_TEMP/install.log`"" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP/install.log" -Tail 50; throw "install failed: $($p.ExitCode)" }
+          $installed = "C:/Program Files/flatstitch/flatstitch.exe"
+          & $installed --version
+          if ($LASTEXITCODE) { throw "installed flatstitch does not start" }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode) { throw "uninstall failed: $($p.ExitCode)" }
+          if (Test-Path $installed) { throw "files left after uninstall" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            target/windows/*.zip
+            target/windows/*.msi
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [deny, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true

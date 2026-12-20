@@ -1,0 +1,66 @@
+.TH FLATSTITCH 1 "2026-12-20" "flatstitch 2.0" "User Commands"
+.SH NAME
+flatstitch \- stitch flat scanned images into one seamless TIFF
+.SH SYNOPSIS
+.B flatstitch
+[\fIOPTIONS\fR] \fIINPUT\fR... [\fB\-o\fR \fIOUTPUT\fR]
+.SH DESCRIPTION
+.B flatstitch
+registers and blends overlapping flatbed\-scanner tiles (technical
+drawings, maps, documents) into a single seamless TIFF. It fits a rigid
+rotation and translation per tile instead of a full homography, so
+straight lines and text are not distorted.
+.PP
+\fIINPUT\fR may be image files, folders (their images are used, sorted by
+name) or glob patterns. Scans that do not overlap the rest are written as
+separate parts (\fIname\fR_part1.tiff, \fIname\fR_part2.tiff, ...).
+.SH OPTIONS
+.TP
+.BR \-o ", " \-\-output " " \fIFILE\fR
+Output TIFF. Default: stitched.tiff next to the first input, or the next
+free stitched_N.tiff; an existing file is never overwritten by default.
+.TP
+.BR \-\-detector " " sift|orb
+Feature detector (default sift).
+.TP
+.BR \-\-downscale " " \fIF\fR
+Downscale factor used only for feature detection.
+.TP
+.BR \-\-min\-inliers " " \fIN\fR
+Minimum matches for two scans to count as overlapping (default 12).
+.TP
+.B \-\-no\-bundle\-adjust
+Disable global layout refinement.
+.TP
+.BR \-\-sharpen\-power " " \fIP\fR
+Sharpness of the seam transition (default 6.0).
+.TP
+.BR \-\-interpolation " " cubic|linear|lanczos4|nearest
+Interpolation when rotating scans (default cubic).
+.TP
+.BR \-\-compression " " lzw|zlib|none
+Lossless TIFF compression (default lzw).
+.TP
+.BR \-\-background " " transparent|white|black
+Fill for canvas areas no scan covers (default transparent, with alpha).
+.TP
+.B \-\-no\-auto\-orient
+Do not turn the finished sheet by a multiple of 90 degrees.
+.TP
+.BR \-\-jobs " " \fIN\fR
+Parallel workers (default: all CPU cores).
+.TP
+.BR \-\-lang " " \fICODE\fR
+Interface language: de, en, es, fr, it, ja, pl, pt_BR, uk, zh_CN.
+.TP
+.BR \-v ", " \-\-verbose
+Verbose output.
+.PP
+Run \fBflatstitch \-\-help\fR for the complete list.
+.SH EXIT STATUS
+0 on success, 1 when stitching fails, 2 on invalid arguments.
+.SH FILES
+.I ~/.config/flatstitch/config.json
+\- settings of the graphical interface and the interface language.
+.SH SEE ALSO
+.BR flatstitch\-gui (1)

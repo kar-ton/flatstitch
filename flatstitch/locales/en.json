@@ -88,5 +88,20 @@
   "cli.help.no_auto_orient": "Do not auto-rotate the finished sheet. By default the canvas is turned by a multiple of 90 degrees so most tiles come out the way they were scanned - useful when a sheet was placed sideways on the glass. This has no effect when all scans already agree.",
   "pipeline.log.auto_oriented": "Most scans were placed sideways relative to the reference - rotating the result by {degrees}deg",
   "gui.settings.auto_orient_checkbox": "Auto-rotate result (90/180)",
-  "gui.background.transparent": "transparent"
+  "gui.background.transparent": "transparent",
+  "pipeline.error.cancelled": "Stitching was cancelled.",
+  "pipeline.error.out_of_memory": "Not enough memory for the canvas (about {mb} MB needed). Free up memory or stitch fewer scans at a time.",
+  "gui.progress.features": "Searching for features: {done}/{total}",
+  "gui.progress.matching": "Comparing pairs: {done}/{total}",
+  "gui.progress.layout": "Laying out group {group}/{groups}...",
+  "gui.progress.compositing": "Blending group {group}/{groups}: {done}/{total}",
+  "gui.progress.saving": "Saving group {group}/{groups}...",
+  "gui.action.cancel_button": "Cancel",
+  "gui.action.status_cancelling": "Cancelling...",
+  "gui.action.status_cancelled": "Cancelled",
+  "gui.list.remove_tooltip": "Remove from list",
+  "gui.dialog.warnings_title": "Finished with warnings",
+  "gui.background.white": "white",
+  "gui.background.black": "black",
+  "gui.error.internal": "Internal error: {error}"
 }
