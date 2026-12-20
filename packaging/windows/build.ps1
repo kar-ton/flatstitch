@@ -65,12 +65,16 @@ if (-not $NoMsi) {
     # The WixUI license page wants RTF.
     $text = (Get-Content (Join-Path $Repo "LICENSE") -Raw) -replace '\\', '\\' -replace '\{', '\{' -replace '\}', '\}'
     $rtf = "{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\fs18 " + ($text -replace "`r?`n", "\par ") + "}"
-    Set-Content -Encoding ascii (Join-Path $out "License.rtf") $rtf
+    $licenseRtf = Join-Path $out "License.rtf"
+    Set-Content -Encoding ascii $licenseRtf $rtf
     $msi = Join-Path $out "flatstitch-$crateVersion-x64.msi"
-    wix build (Join-Path $PSScriptRoot "flatstitch.wxs") -arch x64 `
-        -ext WixToolset.UI.wixext `
-        -d Version=$msiVersion -d Dist=$dist -d Icon=(Join-Path $PSScriptRoot "flatstitch.ico") `
-        -d LicenseRtf=(Join-Path $out "License.rtf") -o $msi
+    $wxs = Join-Path $PSScriptRoot "flatstitch.wxs"
+    $icon = Join-Path $PSScriptRoot "flatstitch.ico"
+    # Every -d value as one quoted argument: a bare `Icon=(Join-Path ...)`
+    # is split by PowerShell into "Icon=" and the path.
+    wix build $wxs -arch x64 -ext WixToolset.UI.wixext `
+        -d "Version=$msiVersion" -d "Dist=$dist" -d "Icon=$icon" `
+        -d "LicenseRtf=$licenseRtf" -o $msi
     if ($LASTEXITCODE) { throw "wix build failed" }
     Write-Host "built $msi"
 }
