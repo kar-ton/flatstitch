@@ -8,6 +8,7 @@ use crate::features::{match_descriptors, Detector, Features};
 use crate::geometry::Point;
 use crate::graph::Edge;
 use crate::ransac::{estimate_rigid, RansacParams};
+use crate::timings::{self, Step};
 
 #[derive(Clone, Debug)]
 pub struct PairParams {
@@ -29,7 +30,9 @@ pub fn register_pair(
     fj: &Features,
     p: &PairParams,
 ) -> Result<Option<Edge>> {
-    let matches = match_descriptors(&fi.descriptors, &fj.descriptors, p.detector, p.ratio)?;
+    let matches = timings::time(Step::MatchPair, || {
+        match_descriptors(&fi.descriptors, &fj.descriptors, p.detector, p.ratio)
+    })?;
     if matches.len() < 8 {
         return Ok(None);
     }
@@ -41,7 +44,7 @@ pub fn register_pair(
         reproj_thresh: p.reproj_thresh,
         ..RansacParams::default()
     };
-    let Some(res) = estimate_rigid(&src, &dst, &rp) else {
+    let Some(res) = timings::time(Step::Ransac, || estimate_rigid(&src, &dst, &rp)) else {
         return Ok(None);
     };
     if res.num_inliers < p.min_inliers {

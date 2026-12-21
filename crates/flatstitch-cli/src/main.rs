@@ -2,11 +2,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use clap::builder::PossibleValuesParser;
 use clap::{value_parser, Arg, ArgAction, ArgMatches, Command};
 use flatstitch_core::inputs::gather_input_paths;
 use flatstitch_core::pipeline::default_output_path;
+use flatstitch_core::timings::{self, Step};
 use flatstitch_core::{stitch, Observer, StitchOptions};
 use flatstitch_i18n::{t, SUPPORTED_LANGUAGES};
 use tracing::{error, info, Level};
@@ -86,6 +88,7 @@ fn build_command() -> Command {
                 .default_value("0"),
         )
         .arg(opt("jobs", t!("cli.help.jobs")).value_parser(value_parser!(usize)))
+        .arg(opt("timings", t!("cli.help.timings")).action(ArgAction::SetTrue))
         .arg(opt("lang", t!("cli.help.lang")).value_parser(PossibleValuesParser::new(langs)))
         .arg(
             Arg::new("verbose")
@@ -195,13 +198,76 @@ fn main() -> ExitCode {
         }
     };
 
-    match stitch(&paths, &output, &options(&m), &Cli) {
+    let show_timings = m.get_flag("timings");
+    if show_timings {
+        timings::enable();
+    }
+    let start = Instant::now();
+    let result = stitch(&paths, &output, &options(&m), &Cli);
+    if show_timings {
+        print_timings(start.elapsed());
+    }
+    match result {
         Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
             error!("{}", t!("cli.error.prefix", error = e));
             ExitCode::from(1)
         }
     }
+}
+
+fn step_label(s: Step) -> String {
+    match s {
+        Step::Decode => t!("cli.timings.step.decode"),
+        Step::Features => t!("cli.timings.step.features"),
+        Step::Matching => t!("cli.timings.step.matching"),
+        Step::MatchPair => t!("cli.timings.step.match_pair"),
+        Step::Ransac => t!("cli.timings.step.ransac"),
+        Step::Layout => t!("cli.timings.step.layout"),
+        Step::Composite => t!("cli.timings.step.composite"),
+        Step::Finalize => t!("cli.timings.step.finalize"),
+        Step::Save => t!("cli.timings.step.save"),
+    }
+}
+
+/// `--timings`: a table of time and calls per step on stderr, after
+/// the run. Parallel steps are marked, their time being summed over
+/// threads.
+fn print_timings(total: Duration) {
+    let mut rows: Vec<(String, String, String)> = timings::snapshot()
+        .into_iter()
+        .map(|(s, calls, d)| {
+            let mark = if s.summed_over_threads() { " *" } else { "" };
+            (
+                format!("{}{mark}", step_label(s)),
+                calls.to_string(),
+                format!("{:.3}", d.as_secs_f64()),
+            )
+        })
+        .collect();
+    rows.push((
+        t!("cli.timings.total"),
+        String::new(),
+        format!("{:.3}", total.as_secs_f64()),
+    ));
+    let header = (
+        t!("cli.timings.col_step"),
+        t!("cli.timings.col_calls"),
+        t!("cli.timings.col_seconds"),
+    );
+    let width = |f: fn(&(String, String, String)) -> &String| {
+        rows.iter()
+            .chain(std::iter::once(&header))
+            .map(|r| f(r).chars().count())
+            .max()
+            .unwrap_or(0)
+    };
+    let (w0, w1, w2) = (width(|r| &r.0), width(|r| &r.1), width(|r| &r.2));
+    eprintln!("{}", t!("cli.timings.title"));
+    for (a, b, c) in std::iter::once(&header).chain(&rows) {
+        eprintln!("  {a:<w0$}  {b:>w1$}  {c:>w2$}");
+    }
+    eprintln!("  * {}", t!("cli.timings.note_summed"));
 }
 
 #[cfg(test)]
