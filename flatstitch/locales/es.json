@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "sumado sobre hilos paralelos, puede superar el tiempo de la etapa",
   "cli.error.too_few_images": "Se encontraron menos de 2 imágenes para unir. Verifique las rutas/carpeta.",
   "cli.found_images": "Se encontraron {n} imágenes:",
+  "inputs.log.skipped_own_output": "Omitido {path}: es un resultado de flatstitch. Indique el archivo explícitamente para usarlo como entrada.",
   "cli.output_default": "No se indicó ruta de salida (-o) - se guardará como: {path}",
   "cli.error.prefix": "Error: {error}",
   "cli.error.out_of_range": "se espera un número de {min} a {max}",

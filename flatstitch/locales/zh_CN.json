@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "为并行线程的累计时间，可能超过该阶段的用时",
   "cli.error.too_few_images": "找到的图像少于 2 张，无法拼接。请检查路径/文件夹。",
   "cli.found_images": "找到 {n} 张图像：",
+  "inputs.log.skipped_own_output": "已跳过 {path}：它是 flatstitch 的输出结果。如需将其作为输入，请明确指定该文件。",
   "cli.output_default": "未指定输出路径（-o）- 将保存为：{path}",
   "cli.error.prefix": "错误：{error}",
   "cli.error.out_of_range": "应为 {min} 到 {max} 之间的数字",

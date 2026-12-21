@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "somado entre threads paralelas, pode exceder o tempo da etapa",
   "cli.error.too_few_images": "Encontradas menos de 2 imagens para unir. Verifique os caminhos/a pasta.",
   "cli.found_images": "{n} imagens encontradas:",
+  "inputs.log.skipped_own_output": "Ignorado {path}: é um resultado do flatstitch. Indique o arquivo explicitamente para usá-lo como entrada.",
   "cli.output_default": "Nenhum caminho de saída informado (-o) - será salvo como: {path}",
   "cli.error.prefix": "Erro: {error}",
   "cli.error.out_of_range": "esperado um número de {min} a {max}",

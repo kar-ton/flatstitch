@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "über parallele Threads summiert, kann die Zeit der Stufe übersteigen",
   "cli.error.too_few_images": "Weniger als 2 Bilder zum Zusammenfügen gefunden. Pfade/Ordner prüfen.",
   "cli.found_images": "{n} Bilder gefunden:",
+  "inputs.log.skipped_own_output": "Übersprungen: {path} ist ein flatstitch-Ergebnis. Geben Sie die Datei ausdrücklich an, um sie als Eingabe zu verwenden.",
   "cli.output_default": "Kein Ausgabepfad angegeben (-o) - wird gespeichert als: {path}",
   "cli.error.prefix": "Fehler: {error}",
   "cli.error.out_of_range": "erwartet wird eine Zahl von {min} bis {max}",

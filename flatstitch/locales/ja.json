@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "並列スレッドの合計のため、段階の時間を超えることがあります",
   "cli.error.too_few_images": "結合対象の画像が2枚未満です。パスまたはフォルダーを確認してください。",
   "cli.found_images": "{n} 枚の画像が見つかりました:",
+  "inputs.log.skipped_own_output": "{path} をスキップしました: flatstitch の出力ファイルです。入力として使うにはファイルを明示的に指定してください。",
   "cli.output_default": "出力パス（-o）が指定されていません - 次の場所に保存します: {path}",
   "cli.error.prefix": "エラー: {error}",
   "cli.error.out_of_range": "{min}〜{max} の数値を指定してください",

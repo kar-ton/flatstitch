@@ -58,7 +58,6 @@ fn pixels(p: &Path) -> (u32, u32, Vec<u8>) {
 /// result as an input, so it writes the same picture again, and the
 /// scans stay as they were.
 #[test]
-#[ignore = "К-4"]
 fn k4_second_run_gives_same_result() {
     let Some(d) = scans("k4") else { return };
     let inputs = |d: &Path| -> Vec<Vec<u8>> {

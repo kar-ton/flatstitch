@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "сума за паралельними потоками, може перевищувати час стадії",
   "cli.error.too_few_images": "Знайдено менше 2 зображень для зшивання. Перевірте шляхи/теку.",
   "cli.found_images": "Знайдено {n} зображень:",
+  "inputs.log.skipped_own_output": "Пропущено {path}: це результат flatstitch. Щоб використати його як вхід, вкажіть файл явно.",
   "cli.output_default": "Файл не вказано (-o) - зберігатиму як: {path}",
   "cli.error.prefix": "Помилка: {error}",
   "cli.error.out_of_range": "очікується число від {min} до {max}",

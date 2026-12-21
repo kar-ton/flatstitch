@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "somme sur les threads parallèles, peut dépasser le temps de l’étape",
   "cli.error.too_few_images": "Moins de 2 images trouvées à assembler. Vérifiez les chemins/le dossier.",
   "cli.found_images": "{n} images trouvées :",
+  "inputs.log.skipped_own_output": "Ignoré {path} : c'est un résultat de flatstitch. Indiquez le fichier explicitement pour l'utiliser en entrée.",
   "cli.output_default": "Aucun chemin de sortie indiqué (-o) - sera enregistré sous : {path}",
   "cli.error.prefix": "Erreur : {error}",
   "cli.error.out_of_range": "un nombre de {min} à {max} est attendu",

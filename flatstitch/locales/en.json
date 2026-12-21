@@ -36,6 +36,7 @@
   "cli.timings.note_summed": "summed over parallel threads, can exceed the stage time",
   "cli.error.too_few_images": "Found fewer than 2 images to stitch. Check the paths/folder.",
   "cli.found_images": "Found {n} images:",
+  "inputs.log.skipped_own_output": "Skipped {path}: it is a flatstitch result. Name the file explicitly to use it as an input.",
   "cli.output_default": "No output path given (-o) - will save as: {path}",
   "cli.error.prefix": "Error: {error}",
   "cli.error.out_of_range": "expected a number from {min} to {max}",
