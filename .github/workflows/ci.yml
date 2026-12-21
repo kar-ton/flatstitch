@@ -185,6 +185,20 @@ jobs:
           if ($LASTEXITCODE -or -not (Test-Path -LiteralPath "$deep\stitched.tiff")) { throw "long/Unicode path failed" }
           $p = Start-Process target/windows/flatstitch/flatstitch-ui.exe -ArgumentList "--probe" -Wait -PassThru
           if ($p.ExitCode) { throw "flatstitch-ui --probe failed: $($p.ExitCode)" }
+          # The window itself must open: --probe draws nothing, and the
+          # alpha closed silently where only OpenGL 1.1 was available.
+          # An error dialog has another title, so it does not pass.
+          $gui = Start-Process target/windows/flatstitch/flatstitch-gui.exe -PassThru
+          $title = ""
+          for ($i = 0; $i -lt 60 -and -not $title; $i++) {
+            Start-Sleep -Milliseconds 500
+            $ui = Get-Process flatstitch-ui -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($ui) { $ui.Refresh(); if ($ui.MainWindowTitle -eq "flatstitch — stitch scans") { $title = $ui.MainWindowTitle } }
+            if ($gui.HasExited) { break }
+          }
+          $seen = if ($ui) { $ui.MainWindowTitle } else { "" }
+          Get-Process flatstitch-ui, flatstitch-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $title) { throw "GUI window did not open (exited: $($gui.HasExited), code: $($gui.ExitCode), window: '$seen')" }
           $msi = (Get-ChildItem target/windows/*.msi).FullName
           $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"$env:RUNNER_TEMP/install.log`"" -Wait -PassThru
           if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP/install.log" -Tail 50; throw "install failed: $($p.ExitCode)" }
