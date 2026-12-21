@@ -46,7 +46,10 @@ try {
         Where-Object { $_ -notmatch '^flatstitch' } | Sort-Object -Unique |
         Set-Content -Encoding utf8 (Join-Path $dist "licenses/rust-crates.txt")
     # Fonts embedded by egui: their licenses travel with them.
-    $meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
+    # Only Windows packages: macOS ones (objc2-io-kit, via sysinfo) carry
+    # features "USB" and "usb", which ConvertFrom-Json refuses.
+    $meta = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc |
+        ConvertFrom-Json
     $fontPkg = $meta.packages | Where-Object { $_.name -eq "epaint_default_fonts" } | Select-Object -First 1
     if (-not $fontPkg) { throw "epaint_default_fonts not found" }
     $fonts = Join-Path (Split-Path $fontPkg.manifest_path) "fonts"
