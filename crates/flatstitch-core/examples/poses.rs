@@ -1,0 +1,60 @@
+//! Prints tile poses and pair links as JSON for `tests/bench/check_accuracy.py`.
+//!
+//! Usage: `poses <folder> [downscale=2] [max_features=2000] [min_inliers=40]
+//! [reproj_thresh=3] [ba=0]`. Options left out keep the program's defaults.
+
+use flatstitch_core::inputs::gather_input_paths;
+use flatstitch_core::pipeline::{layout_groups, register, with_jobs, StitchOptions};
+use flatstitch_core::NoObserver;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (folder, rest) = args
+        .split_first()
+        .expect("usage: poses <folder> [key=value]");
+    let mut p = StitchOptions::default();
+    for kv in rest {
+        let (k, v) = kv.split_once('=').expect("options look like key=value");
+        match k {
+            "downscale" => p.downscale = v.parse().expect("downscale"),
+            "max_features" => p.max_features = v.parse().expect("max_features"),
+            "min_inliers" => p.min_inliers = v.parse().expect("min_inliers"),
+            "reproj_thresh" => p.reproj_thresh = v.parse().expect("reproj_thresh"),
+            "ba" => p.bundle_adjustment = v != "0",
+            _ => panic!("unknown option {k}"),
+        }
+    }
+    let inputs = gather_input_paths(std::slice::from_ref(folder));
+    let start = std::time::Instant::now();
+    let (reg, groups) = with_jobs(0, || {
+        let reg = register(&inputs, &p, &NoObserver).expect("registration");
+        let groups = layout_groups(&reg, &p);
+        (reg, groups)
+    });
+    let seconds = start.elapsed().as_secs_f64();
+    let groups: Vec<_> = groups
+        .iter()
+        .map(|g| {
+            g.members
+                .iter()
+                .map(|k| {
+                    let q = &g.poses[k];
+                    serde_json::json!([k, q.theta(), q.t.x, q.t.y])
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let edges: Vec<_> = reg
+        .edges
+        .iter()
+        .map(|e| {
+            let m = &e.model;
+            serde_json::json!([e.i, e.j, e.num_inliers, m.theta(), m.t.x, m.t.y])
+        })
+        .collect();
+    let files: Vec<_> = inputs.iter().map(|p| p.to_string_lossy()).collect();
+    println!(
+        "{}",
+        serde_json::json!({"seconds": seconds, "files": files, "groups": groups, "edges": edges})
+    );
+}
