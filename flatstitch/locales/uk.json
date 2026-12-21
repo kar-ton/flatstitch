@@ -37,6 +37,8 @@
   "cli.found_images": "Знайдено {n} зображень:",
   "cli.output_default": "Файл не вказано (-o) - зберігатиму як: {path}",
   "cli.error.prefix": "Помилка: {error}",
+  "cli.error.out_of_range": "очікується число від {min} до {max}",
+  "pipeline.error.invalid_option": "Неприпустиме значення {value} для {name}: очікується число від {min} до {max}.",
   "pipeline.error.need_two_images": "Потрібно щонайменше 2 зображення для зшивання.",
   "pipeline.log.loading_features": "Завантажую {n} зображень та шукаю ознаки...",
   "pipeline.log.feature_count": "  [{i}] {name}: {n} ознак",

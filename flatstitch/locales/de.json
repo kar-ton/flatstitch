@@ -37,6 +37,8 @@
   "cli.found_images": "{n} Bilder gefunden:",
   "cli.output_default": "Kein Ausgabepfad angegeben (-o) - wird gespeichert als: {path}",
   "cli.error.prefix": "Fehler: {error}",
+  "cli.error.out_of_range": "erwartet wird eine Zahl von {min} bis {max}",
+  "pipeline.error.invalid_option": "Ungültiger Wert {value} für {name}: erwartet wird eine Zahl von {min} bis {max}.",
   "pipeline.error.need_two_images": "Es werden mindestens 2 Bilder zum Zusammenfügen benötigt.",
   "pipeline.log.loading_features": "Lade {n} Bilder und suche nach Merkmalen...",
   "pipeline.log.feature_count": "  [{i}] {name}: {n} Merkmale",

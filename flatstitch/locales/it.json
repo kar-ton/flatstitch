@@ -37,6 +37,8 @@
   "cli.found_images": "Trovate {n} immagini:",
   "cli.output_default": "Nessun percorso di output indicato (-o) - verrà salvato come: {path}",
   "cli.error.prefix": "Errore: {error}",
+  "cli.error.out_of_range": "è previsto un numero da {min} a {max}",
+  "pipeline.error.invalid_option": "Valore non valido {value} per {name}: è previsto un numero da {min} a {max}.",
   "pipeline.error.need_two_images": "Sono necessarie almeno 2 immagini per l'unione.",
   "pipeline.log.loading_features": "Caricamento di {n} immagini e ricerca delle caratteristiche...",
   "pipeline.log.feature_count": "  [{i}] {name}: {n} caratteristiche",

@@ -18,6 +18,13 @@ pub enum StitchError {
     OutOfMemory {
         bytes: u64,
     },
+    /// A numeric option is outside its accepted range (Я-3).
+    InvalidOption {
+        name: &'static str,
+        value: String,
+        min: String,
+        max: String,
+    },
     /// The caller asked to stop.
     Cancelled,
     /// Writing the output failed.
@@ -38,6 +45,18 @@ impl fmt::Display for StitchError {
             StitchError::OutOfMemory { bytes } => f.write_str(&t!(
                 "pipeline.error.out_of_memory",
                 mb = bytes / (1024 * 1024)
+            )),
+            StitchError::InvalidOption {
+                name,
+                value,
+                min,
+                max,
+            } => f.write_str(&t!(
+                "pipeline.error.invalid_option",
+                name = name,
+                value = value,
+                min = min,
+                max = max
             )),
             StitchError::Cancelled => f.write_str(&t!("pipeline.error.cancelled")),
             StitchError::Io(e) => e.fmt(f),

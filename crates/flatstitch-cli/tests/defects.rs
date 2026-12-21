@@ -121,3 +121,31 @@ fn k5_output_keeps_existing_file() {
     assert!(kept, "existing file was overwritten (exit {:?})", r.status);
     assert!(!r.status.success(), "exit code 0 after refusing to write");
 }
+
+/// Я-3: a numeric option out of its range (zero, negative, not finite)
+/// is a usage error, code 2, before any image is read.
+#[test]
+fn q3_numeric_options_out_of_range() {
+    let bad: &[(&str, &[&str])] = &[
+        ("--downscale", &["0", "-1", "nan", "inf", "0.5", "1000"]),
+        ("--match-ratio", &["0", "-0.5", "1.5", "nan"]),
+        ("--reproj-thresh", &["0", "-3", "nan", "inf"]),
+        ("--sharpen-power", &["-1", "nan", "inf", "1000"]),
+        ("--min-inliers", &["0", "1", "-5"]),
+        ("--max-features", &["0", "-1"]),
+        ("--jobs", &["-1", "100000"]),
+    ];
+    let mut wrong = Vec::new();
+    for (opt, values) in bad {
+        for v in *values {
+            let r = Command::new(env!("CARGO_BIN_EXE_flatstitch"))
+                .args(["--lang", "en", "a.png", "b.png", &format!("{opt}={v}")])
+                .output()
+                .unwrap();
+            if r.status.code() != Some(2) {
+                wrong.push(format!("{opt}={v}: {:?}", r.status.code()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "expected exit code 2: {wrong:?}");
+}

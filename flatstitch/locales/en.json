@@ -37,6 +37,8 @@
   "cli.found_images": "Found {n} images:",
   "cli.output_default": "No output path given (-o) - will save as: {path}",
   "cli.error.prefix": "Error: {error}",
+  "cli.error.out_of_range": "expected a number from {min} to {max}",
+  "pipeline.error.invalid_option": "Invalid value {value} for {name}: expected a number from {min} to {max}.",
   "pipeline.error.need_two_images": "Need at least 2 images to stitch.",
   "pipeline.log.loading_features": "Loading {n} images and searching for features...",
   "pipeline.log.feature_count": "  [{i}] {name}: {n} features",

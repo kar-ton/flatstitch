@@ -37,6 +37,8 @@
   "cli.found_images": "找到 {n} 张图像：",
   "cli.output_default": "未指定输出路径（-o）- 将保存为：{path}",
   "cli.error.prefix": "错误：{error}",
+  "cli.error.out_of_range": "应为 {min} 到 {max} 之间的数字",
+  "pipeline.error.invalid_option": "{name} 的值 {value} 无效：应为 {min} 到 {max} 之间的数字。",
   "pipeline.error.need_two_images": "拼接至少需要 2 张图像。",
   "pipeline.log.loading_features": "正在加载 {n} 张图像并搜索特征...",
   "pipeline.log.feature_count": "  [{i}] {name}：{n} 个特征",

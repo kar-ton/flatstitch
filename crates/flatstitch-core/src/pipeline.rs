@@ -5,6 +5,7 @@
 //! one at a time, while compositing. Peak memory is the canvas plus one
 //! tile, independent of the tile count (TZ F-8).
 
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -96,6 +97,53 @@ impl Default for StitchOptions {
             auto_orient: true,
             jobs: 0,
         }
+    }
+}
+
+/// Accepted values of the numeric options (Я-3). Anything outside,
+/// including NaN and infinities, is refused before any work starts.
+pub mod limits {
+    use std::ops::RangeInclusive;
+
+    pub const MATCH_RATIO: RangeInclusive<f64> = 0.01..=1.0;
+    pub const REPROJ_THRESH: RangeInclusive<f64> = 0.01..=1000.0;
+    /// A rigid transform needs two points.
+    pub const MIN_INLIERS: RangeInclusive<usize> = 2..=1_000_000;
+    pub const MAX_FEATURES: RangeInclusive<usize> = 1..=10_000_000;
+    /// Values below 1 would enlarge the scans for detection.
+    pub const DOWNSCALE: RangeInclusive<f64> = 1.0..=64.0;
+    pub const SHARPEN_POWER: RangeInclusive<f64> = 0.0..=100.0;
+    /// 0 means all cores.
+    pub const JOBS: RangeInclusive<usize> = 0..=1024;
+}
+
+fn in_range<T: PartialOrd + std::fmt::Display>(
+    name: &'static str,
+    v: T,
+    r: &RangeInclusive<T>,
+) -> Result<()> {
+    if r.contains(&v) {
+        Ok(())
+    } else {
+        Err(StitchError::InvalidOption {
+            name,
+            value: v.to_string(),
+            min: r.start().to_string(),
+            max: r.end().to_string(),
+        })
+    }
+}
+
+impl StitchOptions {
+    /// Checks every numeric option against [`limits`] (Я-3).
+    pub fn validate(&self) -> Result<()> {
+        in_range("match-ratio", self.match_ratio, &limits::MATCH_RATIO)?;
+        in_range("reproj-thresh", self.reproj_thresh, &limits::REPROJ_THRESH)?;
+        in_range("min-inliers", self.min_inliers, &limits::MIN_INLIERS)?;
+        in_range("max-features", self.max_features, &limits::MAX_FEATURES)?;
+        in_range("downscale", self.downscale, &limits::DOWNSCALE)?;
+        in_range("sharpen-power", self.sharpen_power, &limits::SHARPEN_POWER)?;
+        in_range("jobs", self.jobs, &limits::JOBS)
     }
 }
 
@@ -258,6 +306,7 @@ pub fn with_jobs<R: Send>(jobs: usize, f: impl FnOnce() -> R + Send) -> R {
 
 /// Stage 1: features of every tile and all-pairs registration.
 pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Registration> {
+    p.validate()?;
     if inputs.len() < 2 {
         return Err(StitchError::NeedTwoImages);
     }
@@ -518,6 +567,38 @@ pub fn stitch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_limits() {
+        assert!(StitchOptions::default().validate().is_ok());
+        for bad in [
+            StitchOptions {
+                downscale: f64::NAN,
+                ..Default::default()
+            },
+            StitchOptions {
+                downscale: 0.0,
+                ..Default::default()
+            },
+            StitchOptions {
+                match_ratio: f64::INFINITY,
+                ..Default::default()
+            },
+            StitchOptions {
+                min_inliers: 0,
+                ..Default::default()
+            },
+            StitchOptions {
+                sharpen_power: -1.0,
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                bad.validate(),
+                Err(StitchError::InvalidOption { .. })
+            ));
+        }
+    }
 
     #[test]
     fn part_names() {

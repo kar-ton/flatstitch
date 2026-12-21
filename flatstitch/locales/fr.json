@@ -37,6 +37,8 @@
   "cli.found_images": "{n} images trouvées :",
   "cli.output_default": "Aucun chemin de sortie indiqué (-o) - sera enregistré sous : {path}",
   "cli.error.prefix": "Erreur : {error}",
+  "cli.error.out_of_range": "un nombre de {min} à {max} est attendu",
+  "pipeline.error.invalid_option": "Valeur non valide {value} pour {name} : un nombre de {min} à {max} est attendu.",
   "pipeline.error.need_two_images": "Au moins 2 images sont nécessaires pour l'assemblage.",
   "pipeline.log.loading_features": "Chargement de {n} images et recherche de caractéristiques...",
   "pipeline.log.feature_count": "  [{i}] {name} : {n} caractéristiques",

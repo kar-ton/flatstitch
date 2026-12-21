@@ -37,6 +37,8 @@
   "cli.found_images": "Znaleziono {n} obrazów:",
   "cli.output_default": "Nie podano ścieżki wyjściowej (-o) - zostanie zapisane jako: {path}",
   "cli.error.prefix": "Błąd: {error}",
+  "cli.error.out_of_range": "oczekiwano liczby od {min} do {max}",
+  "pipeline.error.invalid_option": "Nieprawidłowa wartość {value} dla {name}: oczekiwano liczby od {min} do {max}.",
   "pipeline.error.need_two_images": "Do połączenia potrzebne są co najmniej 2 obrazy.",
   "pipeline.log.loading_features": "Wczytywanie {n} obrazów i wyszukiwanie cech...",
   "pipeline.log.feature_count": "  [{i}] {name}: {n} cech",
