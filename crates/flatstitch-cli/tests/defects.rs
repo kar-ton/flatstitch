@@ -181,8 +181,10 @@ fn s7_budget_too_small_for_one_scan() {
 fn s7_max_memory_units() {
     let Some(d) = scans("s7units") else { return };
     let mut ok = Vec::new();
-    for v in ["2048", "2048M", "2G", "2g"] {
-        let out = d.join(format!("out-{v}.tiff"));
+    for (i, v) in ["2048", "2048M", "2G", "2g"].into_iter().enumerate() {
+        // Numbered, not named after the value: on Windows "out-2G" and
+        // "out-2g" are one file, and К-5 refuses to overwrite it.
+        let out = d.join(format!("out-{i}.tiff"));
         let r = Command::new(env!("CARGO_BIN_EXE_flatstitch"))
             .args(["--lang", "en", "--max-memory", v])
             .arg(d.join("tile_00.png"))
