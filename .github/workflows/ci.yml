@@ -114,7 +114,7 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Tests (including parity with v1.1.0)
+      - name: Tests
         run: cargo test --workspace --release --locked
       - name: Debian packages
         run: bash packaging/deb/build-deb.sh --suffix "${{ matrix.suffix }}" ${{ matrix.strict }}
@@ -124,6 +124,57 @@ jobs:
         with:
           name: deb-${{ matrix.name }}
           path: target/debian/*.deb
+
+  # П-8 (TZ 2.1): speed of the branch against the pull request's base on
+  # the same runner. Both builds use this branch's bench scripts; runs
+  # alternate between them, and the job fails when the branch's median
+  # time is more than 20 % above the base's on any set.
+  bench:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: System packages
+        run: sh packaging/ci/install-linux-deps.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - id: opencv
+        uses: actions/cache@v4
+        with:
+          path: .opencv
+          # Same key as the ubuntu-24.04 build above, so the cache is shared.
+          key: opencv-${{ env.OPENCV_VERSION }}-ubuntu-24.04-${{ hashFiles('packaging/opencv/build-opencv.sh') }}
+      - if: steps.opencv.outputs.cache-hit != 'true'
+        name: Static OpenCV
+        run: bash packaging/opencv/build-opencv.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bench sets
+        run: |
+          python -m pip install -r tests/tools/requirements.txt
+          python tests/bench/gen_sets.py s4 s12
+      - name: Build the base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
+          opencv="$GITHUB_WORKSPACE/.opencv/opencv-$OPENCV_VERSION-static"
+          # A target directory of its own: in a shared one cargo may find
+          # the other build up to date and leave its binary in release/.
+          (cd "$RUNNER_TEMP/base" &&
+            OPENCV_INCLUDE_PATHS="$opencv/include/opencv5" \
+            OPENCV_LINK_PATHS="$opencv/lib" \
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/bench-base" \
+            cargo build --release --locked -p flatstitch-cli)
+      - name: Build the branch
+        run: cargo build --release --locked -p flatstitch-cli
+      - name: Compare
+        run: python tests/bench/compare.py target/bench-base/release/flatstitch s4 s12
 
   windows:
     needs: testdata
@@ -155,7 +206,7 @@ jobs:
         with:
           name: testdata
           path: tests
-      - name: Tests (including parity with v1.1.0)
+      - name: Tests
         run: cargo test --workspace --release --locked
       - name: WiX
         run: |

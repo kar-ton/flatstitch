@@ -38,11 +38,11 @@ def watch(p, limit_gb, state):
         time.sleep(0.02)
 
 
-def once(folder, extra, limit_gb):
+def once(folder, extra, limit_gb, binary=BIN):
     with tempfile.TemporaryDirectory() as tmp:
         state = {"done": False, "killed": False}
         start = time.monotonic()
-        p = subprocess.Popen([str(BIN), str(folder), "-o", f"{tmp}/o.tiff", *extra],
+        p = subprocess.Popen([str(binary), str(folder), "-o", f"{tmp}/o.tiff", *extra],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         w = threading.Thread(target=watch, args=(p, limit_gb, state), daemon=True)
         w.start()
