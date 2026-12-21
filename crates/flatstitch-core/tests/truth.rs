@@ -246,7 +246,21 @@ fn read_tiff(p: &Path) -> Image {
 }
 
 impl Image {
-    /// Brightness 0...255 of pixel (x, y): mean of the colour channels.
+    /// Brightness 0...255 of pixel (x, y): luminance of RGB (as
+    /// OpenCV's RGB2GRAY in check_defects.py), or the grey value.
+    fn luma(&self, x: usize, y: usize) -> f64 {
+        let i = (y * self.w + x) * self.channels;
+        let d = &self.data[i..];
+        let v = if self.channels >= 3 {
+            0.299 * d[0] + 0.587 * d[1] + 0.114 * d[2]
+        } else {
+            d[0]
+        };
+        v * 255.0 / self.max
+    }
+
+    /// Brightness 0...255 of pixel (x, y): mean of the colour channels
+    /// (as check_defects.py measures the seam).
     fn gray(&self, x: usize, y: usize) -> f64 {
         let i = (y * self.w + x) * self.channels;
         let colour = if self.channels >= 3 { 3 } else { 1 };
@@ -334,7 +348,7 @@ fn k2_mixed_formats() {
             let mut sum = 0.0;
             for y in 0..h {
                 for x in 0..w {
-                    sum += (got.gray(x, y) - reference.gray(x, y)).abs();
+                    sum += (got.luma(x, y) - reference.luma(x, y)).abs();
                 }
             }
             let diff = sum / (w * h) as f64;

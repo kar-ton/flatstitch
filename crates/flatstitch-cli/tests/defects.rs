@@ -55,11 +55,20 @@ fn pixels(p: &Path) -> (u32, u32, Vec<u8>) {
 }
 
 /// К-4 (П-5): a second run on the same folder must not take the first
-/// result as an input, so it writes the same picture again.
+/// result as an input, so it writes the same picture again, and the
+/// scans stay as they were.
 #[test]
 #[ignore = "К-4"]
 fn k4_second_run_gives_same_result() {
     let Some(d) = scans("k4") else { return };
+    let inputs = |d: &Path| -> Vec<Vec<u8>> {
+        tiles()
+            .unwrap_or_default()
+            .iter()
+            .map(|f| std::fs::read(d.join(f.file_name().unwrap())).unwrap())
+            .collect()
+    };
+    let before = inputs(&d);
     let r1 = run(&[&d]);
     let r2 = run(&[&d]);
     let first = d.join("stitched.tiff");
@@ -67,7 +76,9 @@ fn k4_second_run_gives_same_result() {
     let found = [first.is_file(), second.is_file()];
     let same = found == [true, true] && pixels(&first) == pixels(&second);
     let log = String::from_utf8_lossy(&r2.stderr).into_owned();
+    let unchanged = inputs(&d) == before;
     std::fs::remove_dir_all(&d).ok();
+    assert!(unchanged, "input scans changed");
     assert!(
         r1.status.success() && r2.status.success(),
         "exit codes {r1:?}, {r2:?}"
