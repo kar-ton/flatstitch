@@ -102,6 +102,7 @@ fn build_command() -> Command {
                 .allow_negative_numbers(true),
         )
         .arg(opt("timings", t!("cli.help.timings")).action(ArgAction::SetTrue))
+        .arg(opt("overwrite", t!("cli.help.overwrite")).action(ArgAction::SetTrue))
         .arg(opt("lang", t!("cli.help.lang")).value_parser(PossibleValuesParser::new(langs)))
         .arg(
             Arg::new("verbose")
@@ -169,6 +170,7 @@ fn options(m: &ArgMatches) -> StitchOptions {
         interpolation: s("interpolation").parse().unwrap_or_default(),
         auto_orient: !m.get_flag("no-auto-orient"),
         jobs: m.get_one::<usize>("jobs").copied().unwrap_or(0),
+        overwrite: m.get_flag("overwrite"),
     }
 }
 

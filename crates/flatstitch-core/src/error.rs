@@ -25,6 +25,10 @@ pub enum StitchError {
         min: String,
         max: String,
     },
+    /// The output file exists and overwriting was not allowed (К-5).
+    OutputExists(PathBuf),
+    /// The output file is one of the inputs (К-5).
+    OutputIsInput(PathBuf),
     /// The caller asked to stop.
     Cancelled,
     /// Writing the output failed.
@@ -58,6 +62,12 @@ impl fmt::Display for StitchError {
                 min = min,
                 max = max
             )),
+            StitchError::OutputExists(p) => {
+                f.write_str(&t!("pipeline.error.output_exists", path = p.display()))
+            }
+            StitchError::OutputIsInput(p) => {
+                f.write_str(&t!("pipeline.error.output_is_input", path = p.display()))
+            }
             StitchError::Cancelled => f.write_str(&t!("pipeline.error.cancelled")),
             StitchError::Io(e) => e.fmt(f),
             StitchError::OpenCv(e) => e.fmt(f),

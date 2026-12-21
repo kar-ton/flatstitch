@@ -77,6 +77,9 @@ pub struct StitchOptions {
     pub auto_orient: bool,
     /// Worker threads; 0 means all cores.
     pub jobs: usize,
+    /// Replace an existing output file (К-5). An input scan is never
+    /// replaced, with or without it.
+    pub overwrite: bool,
 }
 
 impl Default for StitchOptions {
@@ -96,6 +99,7 @@ impl Default for StitchOptions {
             interpolation: Interpolation::Cubic,
             auto_orient: true,
             jobs: 0,
+            overwrite: false,
         }
     }
 }
@@ -144,6 +148,27 @@ impl StitchOptions {
         in_range("downscale", self.downscale, &limits::DOWNSCALE)?;
         in_range("sharpen-power", self.sharpen_power, &limits::SHARPEN_POWER)?;
         in_range("jobs", self.jobs, &limits::JOBS)
+    }
+}
+
+/// Whether `dest` may be written (К-5): never over one of `inputs`, and
+/// over any other existing file only with `overwrite`.
+pub fn check_destination(dest: &Path, inputs: &[PathBuf], overwrite: bool) -> Result<()> {
+    if std::fs::symlink_metadata(dest).is_err() {
+        return Ok(());
+    }
+    if let Ok(d) = std::fs::canonicalize(dest) {
+        if inputs
+            .iter()
+            .any(|i| std::fs::canonicalize(i).is_ok_and(|c| c == d))
+        {
+            return Err(StitchError::OutputIsInput(dest.to_path_buf()));
+        }
+    }
+    if overwrite {
+        Ok(())
+    } else {
+        Err(StitchError::OutputExists(dest.to_path_buf()))
     }
 }
 
@@ -513,6 +538,7 @@ pub fn render_group(
         0,
         1,
     );
+    check_destination(dest, inputs, p.overwrite)?;
     if timings::time(Step::Save, || save_tiff(dest, &img, p.compression))? {
         info!("{}", t!("io.log.bigtiff"));
     }
@@ -538,10 +564,19 @@ pub fn stitch(
     p: &StitchOptions,
     obs: &dyn Observer,
 ) -> Result<Vec<PathBuf>> {
+    p.validate()?;
+    // Refuse a forbidden name before the slow part, and every part file
+    // before the first is written.
+    check_destination(output, inputs, p.overwrite)?;
     with_jobs(p.jobs, || {
         let reg = register(inputs, p, obs)?;
         let groups = timings::time(Step::Layout, || layout_groups(&reg, p));
         let ng = groups.len();
+        if ng > 1 {
+            for gi in 0..ng {
+                check_destination(&part_path(output, gi + 1), inputs, p.overwrite)?;
+            }
+        }
         let mut written = Vec::with_capacity(ng);
         for (gi, g) in groups.iter().enumerate() {
             obs.progress(
@@ -567,6 +602,31 @@ pub fn stitch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn destination_rules() {
+        let d = std::env::temp_dir().join(format!("fs-dest-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let scan = d.join("scan.png");
+        let old = d.join("old.tiff");
+        std::fs::write(&scan, b"x").unwrap();
+        std::fs::write(&old, b"x").unwrap();
+        let inputs = vec![scan.clone()];
+        let other_spelling = d.join(".").join("scan.png");
+        assert!(check_destination(&d.join("new.tiff"), &inputs, false).is_ok());
+        assert!(matches!(
+            check_destination(&old, &inputs, false),
+            Err(StitchError::OutputExists(_))
+        ));
+        assert!(check_destination(&old, &inputs, true).is_ok());
+        for overwrite in [false, true] {
+            assert!(matches!(
+                check_destination(&other_spelling, &inputs, overwrite),
+                Err(StitchError::OutputIsInput(_))
+            ));
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
 
     #[test]
     fn option_limits() {

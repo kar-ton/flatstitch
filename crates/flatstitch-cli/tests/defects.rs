@@ -91,7 +91,6 @@ fn k4_second_run_gives_same_result() {
 
 /// К-5: `-o` pointing at an input scan must fail and leave the scan intact.
 #[test]
-#[ignore = "К-5"]
 fn k5_output_never_replaces_an_input() {
     let Some(d) = scans("k5in") else { return };
     let victim = d.join("tile_01.png");
@@ -110,7 +109,6 @@ fn k5_output_never_replaces_an_input() {
 /// К-5: `-o` pointing at an existing file must fail and keep it as it was
 /// (only the planned `--overwrite` may replace it).
 #[test]
-#[ignore = "К-5"]
 fn k5_output_keeps_existing_file() {
     let Some(d) = scans("k5out") else { return };
     let other = d.join("existing.tiff");
