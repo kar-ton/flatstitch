@@ -158,7 +158,6 @@ fn accuracy_grid4_rgb8() {
 
 /// Fails through К-1: false links pull the layout off by 0.6 px.
 #[test]
-#[ignore = "К-1"]
 fn accuracy_grid9_gray16() {
     check_set("grid9_gray16", "tif");
 }
@@ -189,7 +188,6 @@ fn accuracy_disconnected() {
 /// К-1: three unrelated drawings, all with the same lettering, two scans
 /// each, must give three groups and no link between them.
 #[test]
-#[ignore = "К-1"]
 fn k1_unrelated_drawings_stay_apart() {
     let Some(fx) = fixtures() else { return };
     let inputs = vec![

@@ -24,6 +24,7 @@ use crate::orient::snap_output_orientation;
 use crate::register::{register_all_pairs, PairParams};
 use crate::tiff_out::{save_tiff, Compression};
 use crate::timings::{self, Step};
+use crate::verify::{self, Thumb, Verdict};
 
 /// What uncovered canvas areas become.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -253,7 +254,23 @@ pub struct TileInfo {
 pub struct Registration {
     pub tiles: Vec<TileInfo>,
     pub feature_counts: Vec<usize>,
+    /// Links confirmed by the pixel check (К-1); the only ones used.
     pub edges: Vec<Edge>,
+    /// Links over a blank or tiny overlap: neither confirmed nor refuted,
+    /// so not used, and reported to the user.
+    pub unreliable: Vec<Edge>,
+    /// Pixel check of every link found from features, sorted by `(i, j)`.
+    pub checks: Vec<LinkCheck>,
+}
+
+/// One link found from features and what the pixel check said of it.
+#[derive(Clone, Debug)]
+pub struct LinkCheck {
+    pub i: usize,
+    pub j: usize,
+    pub num_inliers: usize,
+    pub model: crate::Rigid,
+    pub check: verify::Check,
 }
 
 /// Layout of one connected group of tiles.
@@ -272,12 +289,12 @@ fn detect_all(
     paths: &[PathBuf],
     p: &StitchOptions,
     obs: &dyn Observer,
-) -> Result<(Vec<Features>, Vec<TileInfo>)> {
+) -> Result<(Vec<Features>, Vec<TileInfo>, Vec<Thumb>)> {
     // Sequential on purpose: SIFT's scale pyramid is many times the size
     // of the tile, so detecting tiles concurrently would multiply peak
     // memory (TZ N-2). OpenCV parallelises SIFT internally anyway.
     let done = std::sync::atomic::AtomicUsize::new(0);
-    let results: Vec<(Features, TileInfo)> = paths
+    let results: Vec<(Features, TileInfo, Thumb)> = paths
         .iter()
         .map(|path| {
             check(obs)?;
@@ -287,18 +304,20 @@ fn detect_all(
                 depth: Depth::of(&img),
                 color: image::is_color(&img),
             };
-            let f = timings::time(Step::Features, || {
+            let (f, thumb) = timings::time(Step::Features, || {
                 let gray = image::to_gray_u8(&img)?;
                 drop(img);
+                // К-1: a 1/8 copy for the pixel check, whatever --downscale.
+                let thumb = Thumb::new(&gray)?;
                 let gray = image::downscale(&gray, p.downscale)?;
-                detect(&gray, p.detector, p.max_features)
+                Ok::<_, StitchError>((detect(&gray, p.detector, p.max_features)?, thumb))
             })?;
             let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             obs.progress(Stage::Features, k, paths.len());
-            Ok((f, info))
+            Ok((f, info, thumb))
         })
         .collect::<Result<_>>()?;
-    for (i, (f, _)) in results.iter().enumerate() {
+    for (i, (f, _, _)) in results.iter().enumerate() {
         let name = paths[i]
             .file_name()
             .map(|s| s.to_string_lossy())
@@ -313,7 +332,13 @@ fn detect_all(
             )
         );
     }
-    Ok(results.into_iter().unzip())
+    let mut out = (Vec::new(), Vec::new(), Vec::new());
+    for (f, info, thumb) in results {
+        out.0.push(f);
+        out.1.push(info);
+        out.2.push(thumb);
+    }
+    Ok(out)
 }
 
 /// Run `f` on a thread pool sized by `jobs` (0 = all cores). The
@@ -340,7 +365,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
     }
     let n = inputs.len();
     info!("{}", t!("pipeline.log.loading_features", n = n));
-    let (feats, tiles) = detect_all(inputs, p, obs)?;
+    let (feats, tiles, thumbs) = detect_all(inputs, p, obs)?;
     let feature_counts = feats.iter().map(|f| f.points.len()).collect();
 
     info!(
@@ -372,6 +397,65 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
             )
         );
     }
+    let checked = timings::time(Step::Verify, || verify::check_edges(&thumbs, edges));
+    drop(thumbs);
+    let name = |k: usize| {
+        inputs[k]
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let (mut edges, mut unreliable, mut checks) = (Vec::new(), Vec::new(), Vec::new());
+    // Logged here, on the caller's thread, so the GUI sees the warnings.
+    for (e, c) in checked {
+        let ncc = format!("{:.2}", c.ncc);
+        match c.verdict {
+            Verdict::Confirmed => {
+                info!(
+                    "{}",
+                    t!(
+                        "registration.log.link_confirmed",
+                        i = e.i,
+                        j = e.j,
+                        ncc = ncc
+                    )
+                );
+            }
+            Verdict::Rejected => {
+                info!(
+                    "{}",
+                    t!(
+                        "registration.log.link_rejected",
+                        i = e.i,
+                        j = e.j,
+                        ncc = ncc
+                    )
+                );
+            }
+            Verdict::Unreliable => {
+                warn!(
+                    "{}",
+                    t!(
+                        "pipeline.warning.unreliable_link",
+                        a = name(e.i),
+                        b = name(e.j)
+                    )
+                );
+            }
+        }
+        checks.push(LinkCheck {
+            i: e.i,
+            j: e.j,
+            num_inliers: e.num_inliers,
+            model: e.model,
+            check: c,
+        });
+        match c.verdict {
+            Verdict::Confirmed => edges.push(e),
+            Verdict::Unreliable => unreliable.push(e),
+            Verdict::Rejected => {}
+        }
+    }
     if edges.is_empty() {
         return Err(StitchError::NoMatches);
     }
@@ -379,6 +463,8 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         tiles,
         feature_counts,
         edges,
+        unreliable,
+        checks,
     })
 }
 

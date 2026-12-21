@@ -24,6 +24,7 @@ pub mod register;
 pub mod rng;
 pub mod tiff_out;
 pub mod timings;
+pub mod verify;
 
 pub use error::{Result, StitchError};
 pub use geometry::{Point, Rigid};

@@ -1,4 +1,7 @@
 //! Prints tile poses and pair links as JSON for `tests/bench/check_accuracy.py`.
+//! `edges` are the links used; `candidates` are all links found from
+//! features with their pixel check: `[i, j, inliers, theta, tx, ty, ncc,
+//! overlap, std_i, std_j, verdict]`.
 //!
 //! Usage: `poses <folder> [downscale=2] [max_features=2000] [min_inliers=40]
 //! [reproj_thresh=3] [ba=0]`. Options left out keep the program's defaults.
@@ -52,9 +55,37 @@ fn main() {
             serde_json::json!([e.i, e.j, e.num_inliers, m.theta(), m.t.x, m.t.y])
         })
         .collect();
+    // Every link found from features, with the pixel check (К-1).
+    let candidates: Vec<_> = reg
+        .checks
+        .iter()
+        .map(|c| {
+            let m = &c.model;
+            let k = &c.check;
+            serde_json::json!([
+                c.i,
+                c.j,
+                c.num_inliers,
+                m.theta(),
+                m.t.x,
+                m.t.y,
+                k.ncc,
+                k.overlap,
+                k.std_i,
+                k.std_j,
+                format!("{:?}", k.verdict)
+            ])
+        })
+        .collect();
     let files: Vec<_> = inputs.iter().map(|p| p.to_string_lossy()).collect();
     println!(
         "{}",
-        serde_json::json!({"seconds": seconds, "files": files, "groups": groups, "edges": edges})
+        serde_json::json!({
+            "seconds": seconds,
+            "files": files,
+            "groups": groups,
+            "edges": edges,
+            "candidates": candidates
+        })
     );
 }

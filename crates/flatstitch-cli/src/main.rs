@@ -258,6 +258,7 @@ fn step_label(s: Step) -> String {
         Step::Matching => t!("cli.timings.step.matching"),
         Step::MatchPair => t!("cli.timings.step.match_pair"),
         Step::Ransac => t!("cli.timings.step.ransac"),
+        Step::Verify => t!("cli.timings.step.verify"),
         Step::Layout => t!("cli.timings.step.layout"),
         Step::Composite => t!("cli.timings.step.composite"),
         Step::Finalize => t!("cli.timings.step.finalize"),
