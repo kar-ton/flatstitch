@@ -103,6 +103,11 @@ fn build_command() -> Command {
                 .value_parser(ranged(limits::JOBS))
                 .allow_negative_numbers(true),
         )
+        .arg(
+            opt("max-memory", t!("cli.help.max_memory"))
+                .value_parser(megabytes)
+                .allow_negative_numbers(true),
+        )
         .arg(opt("timings", t!("cli.help.timings")).action(ArgAction::SetTrue))
         .arg(opt("overwrite", t!("cli.help.overwrite")).action(ArgAction::SetTrue))
         .arg(opt("lang", t!("cli.help.lang")).value_parser(PossibleValuesParser::new(langs)))
@@ -143,6 +148,34 @@ fn downscale(s: &str) -> Result<Downscale, String> {
     ranged(limits::DOWNSCALE)(s).map(Downscale::Factor)
 }
 
+/// Megabytes within [`limits::MAX_MEMORY_MB`]: a number, optionally
+/// followed by M (megabytes), G or T (Ш-7, Я-3).
+fn megabytes(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    let (num, mul) = match s.char_indices().last() {
+        Some((i, c)) if c.is_ascii_alphabetic() => match c.to_ascii_uppercase() {
+            'M' => (&s[..i], 1),
+            'G' => (&s[..i], 1 << 10),
+            'T' => (&s[..i], 1 << 20),
+            _ => ("", 0),
+        },
+        _ => (s, 1),
+    };
+    let r = limits::MAX_MEMORY_MB;
+    num.trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|v| v.checked_mul(mul))
+        .filter(|v| r.contains(v))
+        .ok_or_else(|| {
+            t!(
+                "cli.error.out_of_range",
+                min = format!("{}M", r.start()),
+                max = format!("{}M", r.end())
+            )
+        })
+}
+
 /// `--lang` must be known before the (localised) help is built, so scan
 /// for it first, tolerating anything else on the command line.
 fn prescan_lang(args: &[String]) -> Option<&str> {
@@ -181,6 +214,7 @@ fn options(m: &ArgMatches) -> StitchOptions {
         interpolation: s("interpolation").parse().unwrap_or_default(),
         auto_orient: !m.get_flag("no-auto-orient"),
         jobs: m.get_one::<usize>("jobs").copied().unwrap_or(0),
+        max_memory_mb: m.get_one::<u64>("max-memory").copied(),
         overwrite: m.get_flag("overwrite"),
     }
 }

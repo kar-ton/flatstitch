@@ -16,6 +16,7 @@ pub mod geometry;
 pub mod graph;
 pub mod image;
 pub mod inputs;
+pub mod memory;
 pub mod orient;
 pub mod pipeline;
 pub mod preview;

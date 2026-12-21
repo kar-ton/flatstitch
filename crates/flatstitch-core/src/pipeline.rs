@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use flatstitch_i18n::t;
+use opencv::core::Mat;
 use opencv::prelude::*;
 use tracing::{info, warn};
 
@@ -20,6 +21,7 @@ use crate::error::{Result, StitchError};
 use crate::features::{detect, Detector, Features};
 use crate::graph::{connected_components, initial_poses, max_spanning_tree, Edge, Poses};
 use crate::image::{self, Depth};
+use crate::memory;
 use crate::orient::snap_output_orientation;
 use crate::register::{register_pairs, PairParams};
 use crate::tiff_out::{save_tiff, Compression};
@@ -130,8 +132,11 @@ pub struct StitchOptions {
     pub background: Background,
     pub interpolation: Interpolation,
     pub auto_orient: bool,
-    /// Worker threads; 0 means all cores.
+    /// Worker threads; 0 means all cores. Also OpenCV's (Ш-7).
     pub jobs: usize,
+    /// Memory budget in megabytes; `None` means 70 % of the available
+    /// memory (Ш-7).
+    pub max_memory_mb: Option<u64>,
     /// Replace an existing output file (К-5). An input scan is never
     /// replaced, with or without it.
     pub overwrite: bool,
@@ -154,6 +159,7 @@ impl Default for StitchOptions {
             interpolation: Interpolation::Cubic,
             auto_orient: true,
             jobs: 0,
+            max_memory_mb: None,
             overwrite: false,
         }
     }
@@ -174,6 +180,8 @@ pub mod limits {
     pub const SHARPEN_POWER: RangeInclusive<f64> = 0.0..=100.0;
     /// 0 means all cores.
     pub const JOBS: RangeInclusive<usize> = 0..=1024;
+    /// Megabytes; 16 TB at most.
+    pub const MAX_MEMORY_MB: RangeInclusive<u64> = 64..=16 << 20;
 }
 
 fn in_range<T: PartialOrd + std::fmt::Display>(
@@ -204,7 +212,11 @@ impl StitchOptions {
             in_range("downscale", f, &limits::DOWNSCALE)?;
         }
         in_range("sharpen-power", self.sharpen_power, &limits::SHARPEN_POWER)?;
-        in_range("jobs", self.jobs, &limits::JOBS)
+        in_range("jobs", self.jobs, &limits::JOBS)?;
+        if let Some(mb) = self.max_memory_mb {
+            in_range("max-memory", mb, &limits::MAX_MEMORY_MB)?;
+        }
+        Ok(())
     }
 }
 
@@ -343,13 +355,19 @@ pub struct GroupLayout {
     pub layout: Layout,
 }
 
-/// Decode one tile and find its features on a copy reduced by `factor`,
-/// or by what `p.downscale` gives for its size.
-fn detect_one(
-    path: &Path,
-    p: &StitchOptions,
-    factor: Option<f64>,
-) -> Result<(Features, TileInfo, Thumb, f64)> {
+/// A decoded tile reduced to what feature detection needs (Ш-7).
+struct Prepared {
+    info: TileInfo,
+    thumb: Thumb,
+    /// Grey working copy, reduced by `factor`.
+    small: Mat,
+    factor: f64,
+}
+
+/// Decode one tile and make its grey copies: the 1/8 one for the pixel
+/// check and the working one, reduced by `factor` or by what
+/// `p.downscale` gives for its size.
+fn prepare(path: &Path, p: &StitchOptions, factor: Option<f64>) -> Result<Prepared> {
     let img = timings::time(Step::Decode, || image::load_image(path))?;
     let info = TileInfo {
         size: image::size_of(&img),
@@ -357,46 +375,141 @@ fn detect_one(
         color: image::is_color(&img),
     };
     let factor = factor.unwrap_or_else(|| p.downscale.factor_for(info.size));
-    let (f, thumb) = timings::time(Step::Features, || {
+    timings::time(Step::Features, || {
         let gray = image::to_gray_u8(&img)?;
         drop(img);
         // К-1: a 1/8 copy for the pixel check, whatever --downscale.
         let thumb = Thumb::new(&gray)?;
         let small = image::downscale(&gray, factor)?;
-        drop(gray);
-        let mut f = detect(&small, p.detector, p.max_features)?;
+        Ok(Prepared {
+            info,
+            thumb,
+            small,
+            factor,
+        })
+    })
+}
+
+/// Features of a prepared tile, in its working copy's coordinates.
+fn features_of(t: &Prepared, p: &StitchOptions) -> Result<Features> {
+    timings::time(Step::Features, || {
+        let mut f = detect(&t.small, p.detector, p.max_features)?;
         // The copy's size is rounded, so its true scale is taken from it.
         f.scale = [
-            info.size.w as f64 / f64::from(small.cols().max(1)),
-            info.size.h as f64 / f64::from(small.rows().max(1)),
+            t.info.size.w as f64 / f64::from(t.small.cols().max(1)),
+            t.info.size.h as f64 / f64::from(t.small.rows().max(1)),
         ];
-        Ok::<_, StitchError>((f, thumb))
-    })?;
-    Ok((f, info, thumb, factor))
+        Ok(f)
+    })
 }
 
 /// Features, tile metadata, pixel-check copies and reduction factors of
 /// every tile.
 type Detected = (Vec<Features>, Vec<TileInfo>, Vec<Thumb>, Vec<f64>);
 
+/// Ш-7, in two steps. Decoding and reducing, single-threaded inside, run
+/// for as many tiles at once as the memory budget allows. SIFT, whose
+/// pyramid is many times the working copy, then runs one tile at a time
+/// with OpenCV's threads: on s12 several tiles at once saved 0.4 s of
+/// 1.0 s and took 3 GB more.
 fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Detected> {
-    // Sequential on purpose: SIFT's scale pyramid is many times the size
-    // of the tile, so detecting tiles concurrently would multiply peak
-    // memory (TZ N-2). OpenCV parallelises SIFT internally anyway.
-    let mut out: Detected = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (k, path) in paths.iter().enumerate() {
-        check(obs)?;
-        let (f, info, thumb, factor) = detect_one(path, p, None)?;
-        obs.progress(Stage::Features, k + 1, paths.len());
-        out.0.push(f);
-        out.1.push(info);
-        out.2.push(thumb);
-        out.3.push(factor);
+    // Needs come from the headers, before anything is decoded. A tile
+    // whose header is not understood counts as the largest known one.
+    let sizes: Vec<Option<Size>> = paths.iter().map(|q| memory::header_size(q)).collect();
+    let need = |f: fn(Size, f64) -> u64| -> Vec<u64> {
+        let known: Vec<Option<u64>> = sizes
+            .iter()
+            .map(|s| s.map(|s| f(s, p.downscale.factor_for(s))))
+            .collect();
+        let largest = known.iter().flatten().copied().max().unwrap_or(0);
+        known.iter().map(|n| n.unwrap_or(largest)).collect()
+    };
+    let decode_needs = need(memory::decode_need);
+    let kept: u64 = need(memory::work_bytes).iter().sum();
+    let sift_needs: Vec<u64> = need(memory::sift_need)
+        .iter()
+        .map(|n| n.saturating_add(kept))
+        .collect();
+    let budget = memory::budget(p.max_memory_mb);
+    let too_much = |k: usize, need: u64| StitchError::NotEnoughMemory {
+        path: paths[k].clone(),
+        need,
+        budget,
+    };
+    if let Err(k) = memory::concurrent_tiles(budget, &sift_needs, 1) {
+        return Err(too_much(k, sift_needs[k]));
     }
-    for (i, f) in out.0.iter().enumerate() {
-        log_feature_count(paths, i, f);
+    let at_once = memory::concurrent_tiles(budget, &decode_needs, rayon::current_num_threads())
+        .map_err(|k| too_much(k, decode_needs[k]))?;
+    info!(
+        "{}",
+        t!(
+            "pipeline.log.tiles_at_once",
+            n = at_once,
+            budget = budget / (1 << 20)
+        )
+    );
+
+    let prepared: Vec<Prepared> = {
+        let one = |path: &PathBuf| {
+            check(obs)?;
+            prepare(path, p, None)
+        };
+        if at_once == 1 {
+            paths.iter().map(one).collect::<Result<_>>()?
+        } else {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(at_once)
+                .build()
+                .map_err(|e| StitchError::Io(std::io::Error::other(e)))?;
+            // Several tiles at once, each with OpenCV on one thread, so the
+            // thread count stays within --jobs.
+            let _single = OpenCvThreads::set(1);
+            pool.install(|| {
+                use rayon::prelude::*;
+                paths.par_iter().map(one).collect::<Result<_>>()
+            })?
+        }
+    };
+    let mut out: Detected = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (k, t) in prepared.into_iter().enumerate() {
+        check(obs)?;
+        let f = features_of(&t, p)?;
+        obs.progress(Stage::Features, k + 1, paths.len());
+        log_feature_count(paths, k, &f);
+        out.0.push(f);
+        out.1.push(t.info);
+        out.2.push(t.thumb);
+        out.3.push(t.factor);
     }
     Ok(out)
+}
+
+/// Sets OpenCV's thread count and restores the previous one when dropped.
+/// The setting is process-wide.
+struct OpenCvThreads(Option<i32>);
+
+impl OpenCvThreads {
+    /// `n` threads; 0 means OpenCV's default (all cores).
+    fn set(n: usize) -> OpenCvThreads {
+        let before = opencv::core::get_num_threads().ok();
+        let n = if n == 0 {
+            -1
+        } else {
+            i32::try_from(n).unwrap_or(i32::MAX)
+        };
+        // Failing to set it only costs speed.
+        let _ = opencv::core::set_num_threads(n);
+        OpenCvThreads(before)
+    }
+}
+
+impl Drop for OpenCvThreads {
+    fn drop(&mut self) {
+        if let Some(n) = self.0 {
+            let _ = opencv::core::set_num_threads(n);
+        }
+    }
 }
 
 fn file_name(paths: &[PathBuf], k: usize) -> String {
@@ -469,15 +582,17 @@ fn match_and_check(
     }))
 }
 
-/// Run `f` on a thread pool sized by `jobs` (0 = all cores). The
-/// caller's `tracing` subscriber (possibly thread-local, as in the GUI
-/// job) stays in effect inside the pool - but only on the thread running
-/// `f`: events logged inside parallel iterators would not reach it.
+/// Run `f` on a thread pool sized by `jobs` (0 = all cores), with
+/// OpenCV limited to the same number of threads (Ш-7). The caller's
+/// `tracing` subscriber (possibly thread-local, as in the GUI job) stays
+/// in effect inside the pool - but only on the thread running `f`:
+/// events logged inside parallel iterators would not reach it.
 pub fn with_jobs<R: Send>(jobs: usize, f: impl FnOnce() -> R + Send) -> R {
     let mut builder = rayon::ThreadPoolBuilder::new();
     if jobs > 0 {
         builder = builder.num_threads(jobs);
     }
+    let _opencv = OpenCvThreads::set(jobs);
     let dispatch = tracing::dispatcher::get_default(|d| d.clone());
     match builder.build() {
         Ok(pool) => pool.install(|| tracing::dispatcher::with_default(&dispatch, f)),
@@ -518,7 +633,15 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
             .map(|(e, _)| e.clone())
             .collect()
     };
-    let refined = tiles_to_refine(n, &confirmed(&checked), &factors);
+    // A finer copy costs about four times the memory: tiles that would
+    // not fit the budget keep their first search.
+    let budget = memory::budget(p.max_memory_mb);
+    let refined: Vec<usize> = tiles_to_refine(n, &confirmed(&checked), &factors)
+        .into_iter()
+        .filter(|&k| {
+            finer(factors[k]).is_some_and(|f| memory::tile_need(tiles[k].size, f) <= budget)
+        })
+        .collect();
     if !refined.is_empty() {
         let names = refined
             .iter()
@@ -529,10 +652,11 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         for &k in &refined {
             check(obs)?;
             let factor = finer(factors[k]);
-            let (f, _, _, used) = detect_one(&inputs[k], p, factor)?;
+            let t = prepare(&inputs[k], p, factor)?;
+            let f = features_of(&t, p)?;
             log_feature_count(inputs, k, &f);
             feats[k] = f;
-            factors[k] = used;
+            factors[k] = t.factor;
         }
         let linked: std::collections::HashSet<(usize, usize)> =
             confirmed(&checked).iter().map(|e| (e.i, e.j)).collect();

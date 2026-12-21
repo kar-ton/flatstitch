@@ -131,6 +131,7 @@ fn q3_numeric_options_out_of_range() {
         ("--min-inliers", &["0", "1", "-5"]),
         ("--max-features", &["0", "-1"]),
         ("--jobs", &["-1", "100000"]),
+        ("--max-memory", &["0", "-1", "nan", "10", "1x", "100000T"]),
     ];
     let mut wrong = Vec::new();
     for (opt, values) in bad {
@@ -145,6 +146,55 @@ fn q3_numeric_options_out_of_range() {
         }
     }
     assert!(wrong.is_empty(), "expected exit code 2: {wrong:?}");
+}
+
+/// Ш-7: a budget too small for even one scan is reported before any scan
+/// is decoded, with the scan's name, and nothing is written.
+#[test]
+fn s7_budget_too_small_for_one_scan() {
+    let Some(d) = scans("s7mem") else { return };
+    let out = d.join("out.tiff");
+    let r = Command::new(env!("CARGO_BIN_EXE_flatstitch"))
+        .args(["--lang", "en", "--max-memory", "64M"])
+        .arg(&d)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&r.stderr).into_owned();
+    let written = out.exists();
+    std::fs::remove_dir_all(&d).ok();
+    assert_eq!(r.status.code(), Some(1), "{log}");
+    assert!(!written);
+    assert!(
+        log.contains("tile_00.png") && log.contains("64 MB"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("[0] tile_00.png"),
+        "a scan was searched first:\n{log}"
+    );
+}
+
+/// Ш-7: --max-memory takes megabytes, or a number with M or G.
+#[test]
+fn s7_max_memory_units() {
+    let Some(d) = scans("s7units") else { return };
+    let mut ok = Vec::new();
+    for v in ["2048", "2048M", "2G", "2g"] {
+        let out = d.join(format!("out-{v}.tiff"));
+        let r = Command::new(env!("CARGO_BIN_EXE_flatstitch"))
+            .args(["--lang", "en", "--max-memory", v])
+            .arg(d.join("tile_00.png"))
+            .arg(d.join("tile_01.png"))
+            .arg("-o")
+            .arg(&out)
+            .output()
+            .unwrap();
+        ok.push((v, r.status.code()));
+    }
+    std::fs::remove_dir_all(&d).ok();
+    assert!(ok.iter().all(|(_, c)| *c == Some(0)), "{ok:?}");
 }
 
 /// Deterministic pseudo-random numbers for the generated scans.

@@ -18,6 +18,12 @@ pub enum StitchError {
     OutOfMemory {
         bytes: u64,
     },
+    /// Even one tile at a time would exceed the memory budget (Ш-7).
+    NotEnoughMemory {
+        path: PathBuf,
+        need: u64,
+        budget: u64,
+    },
     /// A numeric option is outside its accepted range (Я-3).
     InvalidOption {
         name: &'static str,
@@ -49,6 +55,12 @@ impl fmt::Display for StitchError {
             StitchError::OutOfMemory { bytes } => f.write_str(&t!(
                 "pipeline.error.out_of_memory",
                 mb = bytes / (1024 * 1024)
+            )),
+            StitchError::NotEnoughMemory { path, need, budget } => f.write_str(&t!(
+                "pipeline.error.not_enough_memory",
+                path = path.display(),
+                need = need.div_ceil(1 << 20),
+                budget = budget / (1 << 20)
             )),
             StitchError::InvalidOption {
                 name,

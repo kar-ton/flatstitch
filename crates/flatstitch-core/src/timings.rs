@@ -64,7 +64,10 @@ impl Step {
     /// Calls of this step overlap in time, so their total is time summed
     /// over threads rather than elapsed time.
     pub fn summed_over_threads(self) -> bool {
-        matches!(self, Step::MatchPair | Step::Ransac)
+        matches!(
+            self,
+            Step::Decode | Step::Features | Step::MatchPair | Step::Ransac
+        )
     }
 }
 
