@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use flatstitch_core::geometry::Point;
 use flatstitch_core::pipeline::{layout_groups, register, Registration};
-use flatstitch_core::{stitch, NoObserver, Rigid, StitchOptions};
+use flatstitch_core::{stitch, Downscale, NoObserver, Rigid, StitchOptions};
 use opencv::core::{Mat, Rect, Scalar, Vector, CV_16U};
 use opencv::prelude::*;
 use opencv::{core, imgcodecs, imgproc};
@@ -106,9 +106,19 @@ fn aligned_error(a: &[Point], b: &[Point]) -> f64 {
 /// input k (None: unknown, e.g. another drawing). Returns
 /// (worst corner error, false links, links, group members).
 fn accuracy(inputs: &[PathBuf], truth: &[Rigid]) -> (f64, usize, usize, Vec<Vec<usize>>) {
-    let p = StitchOptions::default();
-    let reg = register(inputs, &p, &NoObserver).unwrap();
-    let groups = layout_groups(&reg, &p);
+    let (a, _) = accuracy_with(inputs, truth, &StitchOptions::default());
+    a
+}
+
+/// [`accuracy`] with options `p`; also the tiles searched again (Ш-1).
+#[allow(clippy::type_complexity)]
+fn accuracy_with(
+    inputs: &[PathBuf],
+    truth: &[Rigid],
+    p: &StitchOptions,
+) -> ((f64, usize, usize, Vec<Vec<usize>>), Vec<usize>) {
+    let reg = register(inputs, p, &NoObserver).unwrap();
+    let groups = layout_groups(&reg, p);
     let mut worst = 0.0f64;
     for g in &groups {
         let (mut a, mut b) = (Vec::new(), Vec::new());
@@ -133,7 +143,10 @@ fn accuracy(inputs: &[PathBuf], truth: &[Rigid]) -> (f64, usize, usize, Vec<Vec<
         })
         .count();
     let members = groups.iter().map(|g| g.members.clone()).collect();
-    (worst, false_links, reg.edges.len(), members)
+    (
+        (worst, false_links, reg.edges.len(), members),
+        reg.refined.clone(),
+    )
 }
 
 fn check_set(name: &str, ext: &str) {
@@ -160,6 +173,28 @@ fn accuracy_grid4_rgb8() {
 #[test]
 fn accuracy_grid9_gray16() {
     check_set("grid9_gray16", "tif");
+}
+
+/// Ш-1: at 1/8 the weakest overlaps of grid9_gray16 give no link and the
+/// group splits. Searching the tiles left out again at 1/4 must join it.
+#[test]
+fn weak_overlap_searched_again_at_twice_the_resolution() {
+    let Some(fx) = fixtures() else { return };
+    let dir = fx.join("grid9_gray16");
+    let inputs = sorted_files(&dir, "tif");
+    let truth = truth_poses(&dir.join("truth.json"));
+    let p = StitchOptions {
+        downscale: Downscale::Factor(8.0),
+        ..Default::default()
+    };
+    let ((worst, bad, links, groups), refined) = accuracy_with(&inputs, &truth, &p);
+    eprintln!("1/8: error {worst:.3} px, links {links}, groups {groups:?}, refined {refined:?}");
+    assert!(!refined.is_empty());
+    assert_eq!(groups.len(), 1, "groups {groups:?}");
+    assert_eq!(bad, 0);
+    // The half-pixel shift of reduced copies (Я-2) grows with the factor;
+    // the bound is tightened once it is fixed.
+    assert!(worst <= 5.0, "error {worst:.3} px");
 }
 
 #[test]

@@ -1,12 +1,13 @@
-//! The settings shown in every GUI (TZ G-2), with the same ranges and
-//! defaults as v1.1.0, stored as flat keys of `config.json` (K-2).
+//! The settings shown in every GUI (TZ G-2), stored as flat keys of
+//! `config.json` (K-2). Ranges are those of v1.1.0; defaults follow
+//! TZ 2.1.
 
 use std::ops::RangeInclusive;
 
 use flatstitch_core::compositor::Interpolation;
 use flatstitch_core::features::Detector;
 use flatstitch_core::tiff_out::Compression;
-use flatstitch_core::{Background, StitchOptions};
+use flatstitch_core::{Background, Downscale, StitchOptions};
 use serde_json::Value;
 
 use crate::config::Config;
@@ -45,6 +46,9 @@ pub struct Settings {
     pub background: Background,
     pub bundle_adjustment: bool,
     pub auto_orient: bool,
+    /// Working resolution chosen per scan (Ш-1); `downscale` is then
+    /// kept only for when the user turns it off.
+    pub downscale_auto: bool,
     pub downscale: f64,
     pub min_inliers: usize,
     pub sharpen_power: f64,
@@ -60,7 +64,8 @@ impl Default for Settings {
             background: Background::Transparent,
             bundle_adjustment: true,
             auto_orient: true,
-            downscale: 1.0,
+            downscale_auto: true,
+            downscale: 2.0,
             min_inliers: 12,
             sharpen_power: 6.0,
             compression: Compression::Lzw,
@@ -101,6 +106,10 @@ impl Settings {
                 .unwrap_or(d.background),
             bundle_adjustment: flag("bundle_adjustment").unwrap_or(d.bundle_adjustment),
             auto_orient: flag("auto_orient").unwrap_or(d.auto_orient),
+            // Saved before Ш-1 there was no such key: the old default 1.0
+            // becomes auto, a factor the user chose stays.
+            downscale_auto: flag("downscale_auto")
+                .unwrap_or_else(|| num("downscale").is_none_or(|v| v == 1.0)),
             downscale: num("downscale")
                 .map(|v| clamp_f(v, &DOWNSCALE_RANGE))
                 .unwrap_or(d.downscale),
@@ -128,6 +137,7 @@ impl Settings {
         cfg.set("background", self.background.name());
         cfg.set("bundle_adjustment", self.bundle_adjustment);
         cfg.set("auto_orient", self.auto_orient);
+        cfg.set("downscale_auto", self.downscale_auto);
         cfg.set("downscale", self.downscale);
         cfg.set("min_inliers", self.min_inliers as u64);
         cfg.set("sharpen_power", self.sharpen_power);
@@ -144,7 +154,11 @@ impl Settings {
             background: self.background,
             bundle_adjustment: self.bundle_adjustment,
             auto_orient: self.auto_orient,
-            downscale: self.downscale,
+            downscale: if self.downscale_auto {
+                Downscale::Auto
+            } else {
+                Downscale::Factor(self.downscale)
+            },
             min_inliers: self.min_inliers,
             sharpen_power: self.sharpen_power,
             compression: self.compression,
@@ -164,6 +178,7 @@ mod tests {
         let mut s = Settings {
             detector: Detector::Orb,
             background: Background::Black,
+            downscale_auto: false,
             downscale: 2.5,
             jobs: 3,
             ..Settings::default()
@@ -190,5 +205,24 @@ mod tests {
             s.to_options().match_ratio,
             StitchOptions::default().match_ratio
         );
+        assert_eq!(s.to_options().downscale, Downscale::Factor(2.5));
+        assert_eq!(
+            Settings::default().to_options().downscale,
+            StitchOptions::default().downscale
+        );
+    }
+
+    /// Settings saved before Ш-1: the old default 1.0 becomes auto, a
+    /// factor the user chose is kept.
+    #[test]
+    fn old_downscale_setting() {
+        let mut cfg = Config::default();
+        cfg.set("downscale", 1.0);
+        assert!(Settings::from_config(&cfg).downscale_auto);
+        cfg.set("downscale", 4.0);
+        let s = Settings::from_config(&cfg);
+        assert!(!s.downscale_auto);
+        assert_eq!(s.to_options().downscale, Downscale::Factor(4.0));
+        assert!(Settings::from_config(&Config::default()).downscale_auto);
     }
 }

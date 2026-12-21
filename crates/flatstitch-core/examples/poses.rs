@@ -1,7 +1,8 @@
 //! Prints tile poses and pair links as JSON for `tests/bench/check_accuracy.py`.
 //! `edges` are the links used; `candidates` are all links found from
 //! features with their pixel check: `[i, j, inliers, theta, tx, ty, ncc,
-//! overlap, std_i, std_j, verdict]`.
+//! overlap, std_i, std_j, verdict]`. `refined`: tiles searched again at
+//! twice the resolution (Ш-1).
 //!
 //! Usage: `poses <folder> [downscale=2] [max_features=2000] [min_inliers=40]
 //! [reproj_thresh=3] [ba=0]`. Options left out keep the program's defaults.
@@ -85,7 +86,8 @@ fn main() {
             "files": files,
             "groups": groups,
             "edges": edges,
-            "candidates": candidates
+            "candidates": candidates,
+            "refined": reg.refined
         })
     );
 }

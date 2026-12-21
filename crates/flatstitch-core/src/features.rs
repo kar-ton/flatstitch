@@ -90,13 +90,39 @@ impl Descriptors {
 }
 
 /// Keypoint positions and their descriptors for one tile.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Features {
+    /// Positions in the working copy the features were found on.
     pub points: Vec<[f32; 2]>,
     pub descriptors: Descriptors,
+    /// Size of the full tile over size of the working copy, per axis
+    /// (Ш-1): `[1, 1]` when detection ran at full size.
+    pub scale: [f64; 2],
 }
 
-/// Detect and describe features on an 8-bit grayscale image.
+impl Default for Features {
+    fn default() -> Self {
+        Features {
+            points: Vec::new(),
+            descriptors: Descriptors::Empty,
+            scale: [1.0, 1.0],
+        }
+    }
+}
+
+impl Features {
+    /// Keypoint `k` in full-size tile coordinates.
+    pub fn full_size(&self, k: usize) -> [f64; 2] {
+        let q = self.points[k];
+        [
+            f64::from(q[0]) * self.scale[0],
+            f64::from(q[1]) * self.scale[1],
+        ]
+    }
+}
+
+/// Detect and describe features on an 8-bit grayscale image. The result
+/// has scale `[1, 1]`: the caller sets it when `gray` is a reduced copy.
 pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Features> {
     let n = i32::try_from(max_features).unwrap_or(i32::MAX);
     let mut kps = Vector::<KeyPoint>::new();
@@ -121,6 +147,7 @@ pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Fea
     Ok(Features {
         points,
         descriptors: Descriptors::from_mat(&desc)?,
+        scale: [1.0, 1.0],
     })
 }
 

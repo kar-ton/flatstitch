@@ -21,7 +21,7 @@ use crate::features::{detect, Detector, Features};
 use crate::graph::{connected_components, initial_poses, max_spanning_tree, Edge, Poses};
 use crate::image::{self, Depth};
 use crate::orient::snap_output_orientation;
-use crate::register::{register_all_pairs, PairParams};
+use crate::register::{register_pairs, PairParams};
 use crate::tiff_out::{save_tiff, Compression};
 use crate::timings::{self, Step};
 use crate::verify::{self, Thumb, Verdict};
@@ -58,7 +58,61 @@ impl FromStr for Background {
     }
 }
 
-/// Parameters, with the v1.1.0 defaults.
+/// Pixels of the working copy features are found on with
+/// [`Downscale::Auto`] (Ш-1), approximately: the factor is rounded to a
+/// whole number, because area interpolation by a fractional factor
+/// shifts features (s12: 1.1 px error at 2.09 against 0.04 px at 2).
+pub const WORK_PIXELS: f64 = 2.0e6;
+
+/// How much a tile is reduced before feature detection (Ш-1).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Downscale {
+    /// Chosen per tile so that its working copy has about
+    /// [`WORK_PIXELS`].
+    #[default]
+    Auto,
+    /// The same factor for every tile; 1 keeps full size.
+    Factor(f64),
+}
+
+impl Downscale {
+    /// Reduction factor for a tile of `size`; 1 or more.
+    pub fn factor_for(self, size: Size) -> f64 {
+        match self {
+            Downscale::Factor(f) => f,
+            Downscale::Auto => (size.w as f64 * size.h as f64 / WORK_PIXELS)
+                .sqrt()
+                .round()
+                .max(1.0),
+        }
+    }
+}
+
+impl FromStr for Downscale {
+    type Err = String;
+    /// `auto` or a number; the number's range is checked by
+    /// [`StitchOptions::validate`].
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("auto") {
+            return Ok(Downscale::Auto);
+        }
+        s.parse::<f64>()
+            .map(Downscale::Factor)
+            .map_err(|_| s.to_string())
+    }
+}
+
+impl std::fmt::Display for Downscale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Downscale::Auto => f.write_str("auto"),
+            Downscale::Factor(v) => write!(f, "{v}"),
+        }
+    }
+}
+
+/// Parameters. Defaults follow TZ 2.1.
 #[derive(Clone, Debug)]
 pub struct StitchOptions {
     pub detector: Detector,
@@ -66,7 +120,7 @@ pub struct StitchOptions {
     pub reproj_thresh: f64,
     pub min_inliers: usize,
     pub max_features: usize,
-    pub downscale: f64,
+    pub downscale: Downscale,
     pub bundle_adjustment: bool,
     pub sharpen_power: f64,
     pub compression: Compression,
@@ -90,8 +144,8 @@ impl Default for StitchOptions {
             match_ratio: 0.75,
             reproj_thresh: 3.0,
             min_inliers: 12,
-            max_features: 8000,
-            downscale: 1.0,
+            max_features: 2000,
+            downscale: Downscale::Auto,
             bundle_adjustment: true,
             sharpen_power: 6.0,
             compression: Compression::Lzw,
@@ -146,7 +200,9 @@ impl StitchOptions {
         in_range("reproj-thresh", self.reproj_thresh, &limits::REPROJ_THRESH)?;
         in_range("min-inliers", self.min_inliers, &limits::MIN_INLIERS)?;
         in_range("max-features", self.max_features, &limits::MAX_FEATURES)?;
-        in_range("downscale", self.downscale, &limits::DOWNSCALE)?;
+        if let Downscale::Factor(f) = self.downscale {
+            in_range("downscale", f, &limits::DOWNSCALE)?;
+        }
         in_range("sharpen-power", self.sharpen_power, &limits::SHARPEN_POWER)?;
         in_range("jobs", self.jobs, &limits::JOBS)
     }
@@ -261,6 +317,8 @@ pub struct Registration {
     pub unreliable: Vec<Edge>,
     /// Pixel check of every link found from features, sorted by `(i, j)`.
     pub checks: Vec<LinkCheck>,
+    /// Tiles searched a second time at twice the resolution (Ш-1).
+    pub refined: Vec<usize>,
 }
 
 /// One link found from features and what the pixel check said of it.
@@ -285,60 +343,130 @@ pub struct GroupLayout {
     pub layout: Layout,
 }
 
-fn detect_all(
-    paths: &[PathBuf],
+/// Decode one tile and find its features on a copy reduced by `factor`,
+/// or by what `p.downscale` gives for its size.
+fn detect_one(
+    path: &Path,
     p: &StitchOptions,
-    obs: &dyn Observer,
-) -> Result<(Vec<Features>, Vec<TileInfo>, Vec<Thumb>)> {
+    factor: Option<f64>,
+) -> Result<(Features, TileInfo, Thumb, f64)> {
+    let img = timings::time(Step::Decode, || image::load_image(path))?;
+    let info = TileInfo {
+        size: image::size_of(&img),
+        depth: Depth::of(&img),
+        color: image::is_color(&img),
+    };
+    let factor = factor.unwrap_or_else(|| p.downscale.factor_for(info.size));
+    let (f, thumb) = timings::time(Step::Features, || {
+        let gray = image::to_gray_u8(&img)?;
+        drop(img);
+        // К-1: a 1/8 copy for the pixel check, whatever --downscale.
+        let thumb = Thumb::new(&gray)?;
+        let small = image::downscale(&gray, factor)?;
+        drop(gray);
+        let mut f = detect(&small, p.detector, p.max_features)?;
+        // The copy's size is rounded, so its true scale is taken from it.
+        f.scale = [
+            info.size.w as f64 / f64::from(small.cols().max(1)),
+            info.size.h as f64 / f64::from(small.rows().max(1)),
+        ];
+        Ok::<_, StitchError>((f, thumb))
+    })?;
+    Ok((f, info, thumb, factor))
+}
+
+/// Features, tile metadata, pixel-check copies and reduction factors of
+/// every tile.
+type Detected = (Vec<Features>, Vec<TileInfo>, Vec<Thumb>, Vec<f64>);
+
+fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Detected> {
     // Sequential on purpose: SIFT's scale pyramid is many times the size
     // of the tile, so detecting tiles concurrently would multiply peak
     // memory (TZ N-2). OpenCV parallelises SIFT internally anyway.
-    let done = std::sync::atomic::AtomicUsize::new(0);
-    let results: Vec<(Features, TileInfo, Thumb)> = paths
-        .iter()
-        .map(|path| {
-            check(obs)?;
-            let img = timings::time(Step::Decode, || image::load_image(path))?;
-            let info = TileInfo {
-                size: image::size_of(&img),
-                depth: Depth::of(&img),
-                color: image::is_color(&img),
-            };
-            let (f, thumb) = timings::time(Step::Features, || {
-                let gray = image::to_gray_u8(&img)?;
-                drop(img);
-                // К-1: a 1/8 copy for the pixel check, whatever --downscale.
-                let thumb = Thumb::new(&gray)?;
-                let gray = image::downscale(&gray, p.downscale)?;
-                Ok::<_, StitchError>((detect(&gray, p.detector, p.max_features)?, thumb))
-            })?;
-            let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            obs.progress(Stage::Features, k, paths.len());
-            Ok((f, info, thumb))
-        })
-        .collect::<Result<_>>()?;
-    for (i, (f, _, _)) in results.iter().enumerate() {
-        let name = paths[i]
-            .file_name()
-            .map(|s| s.to_string_lossy())
-            .unwrap_or_default();
-        info!(
-            "{}",
-            t!(
-                "pipeline.log.feature_count",
-                i = i,
-                name = name,
-                n = f.points.len()
-            )
-        );
-    }
-    let mut out = (Vec::new(), Vec::new(), Vec::new());
-    for (f, info, thumb) in results {
+    let mut out: Detected = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (k, path) in paths.iter().enumerate() {
+        check(obs)?;
+        let (f, info, thumb, factor) = detect_one(path, p, None)?;
+        obs.progress(Stage::Features, k + 1, paths.len());
         out.0.push(f);
         out.1.push(info);
         out.2.push(thumb);
+        out.3.push(factor);
+    }
+    for (i, f) in out.0.iter().enumerate() {
+        log_feature_count(paths, i, f);
     }
     Ok(out)
+}
+
+fn file_name(paths: &[PathBuf], k: usize) -> String {
+    paths[k]
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn log_feature_count(paths: &[PathBuf], i: usize, f: &Features) {
+    info!(
+        "{}",
+        t!(
+            "pipeline.log.feature_count",
+            i = i,
+            name = file_name(paths, i),
+            n = f.points.len()
+        )
+    );
+}
+
+/// The factor for a second search at about twice the resolution (Ш-1),
+/// a whole number like the auto factor, or `None` when the tile was
+/// already searched at full size.
+fn finer(factor: f64) -> Option<f64> {
+    (factor > 1.0).then(|| (factor / 2.0).floor().max(1.0))
+}
+
+/// Tiles worth a second search (Ш-1): every tile without a confirmed
+/// link and, when the links leave several groups, every tile outside the
+/// largest one. Only tiles that were searched on a reduced copy.
+fn tiles_to_refine(n: usize, edges: &[Edge], factors: &[f64]) -> Vec<usize> {
+    let groups = connected_components(n, edges);
+    if groups.len() < 2 {
+        return Vec::new();
+    }
+    let largest = groups
+        .iter()
+        .enumerate()
+        .max_by_key(|(k, g)| (g.len(), std::cmp::Reverse(*k)))
+        .map(|(k, _)| k)
+        .unwrap_or(0);
+    let mut out: Vec<usize> = groups
+        .iter()
+        .enumerate()
+        .filter(|&(k, g)| k != largest || g.len() == 1)
+        .flat_map(|(_, g)| g.iter().copied())
+        .filter(|&t| finer(factors[t]).is_some())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Match `pairs` and check every link found by its pixels (К-1).
+fn match_and_check(
+    pairs: &[(usize, usize)],
+    feats: &[Features],
+    thumbs: &[Thumb],
+    pp: &PairParams,
+    obs: &dyn Observer,
+) -> Result<Vec<(Edge, verify::Check)>> {
+    let edges = timings::time(Step::Matching, || {
+        register_pairs(feats, pairs, pp, &|done, total, _| {
+            obs.progress(Stage::Matching, done, total);
+            !obs.is_cancelled()
+        })
+    })?;
+    Ok(timings::time(Step::Verify, || {
+        verify::check_edges(thumbs, edges)
+    }))
 }
 
 /// Run `f` on a thread pool sized by `jobs` (0 = all cores). The
@@ -365,8 +493,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
     }
     let n = inputs.len();
     info!("{}", t!("pipeline.log.loading_features", n = n));
-    let (feats, tiles, thumbs) = detect_all(inputs, p, obs)?;
-    let feature_counts = feats.iter().map(|f| f.points.len()).collect();
+    let (mut feats, tiles, thumbs, mut factors) = detect_all(inputs, p, obs)?;
 
     info!(
         "{}",
@@ -377,16 +504,53 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         ratio: p.match_ratio,
         reproj_thresh: p.reproj_thresh,
         min_inliers: p.min_inliers,
-        coord_scale: p.downscale,
     };
-    let edges = timings::time(Step::Matching, || {
-        register_all_pairs(&feats, &pp, &|done, total, _| {
-            obs.progress(Stage::Matching, done, total);
-            !obs.is_cancelled()
-        })
-    })?;
+    let pairs: Vec<(usize, usize)> = (0..n)
+        .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+        .collect();
+    let mut checked = match_and_check(&pairs, &feats, &thumbs, &pp, obs)?;
+
+    // Ш-1: a tile left out at the working resolution is searched again at
+    // twice the resolution, and its unconfirmed pairs matched again.
+    let confirmed = |c: &[(Edge, verify::Check)]| -> Vec<Edge> {
+        c.iter()
+            .filter(|(_, k)| k.verdict == Verdict::Confirmed)
+            .map(|(e, _)| e.clone())
+            .collect()
+    };
+    let refined = tiles_to_refine(n, &confirmed(&checked), &factors);
+    if !refined.is_empty() {
+        let names = refined
+            .iter()
+            .map(|&k| file_name(inputs, k))
+            .collect::<Vec<_>>()
+            .join(", ");
+        info!("{}", t!("pipeline.log.refining", names = names));
+        for &k in &refined {
+            check(obs)?;
+            let factor = finer(factors[k]);
+            let (f, _, _, used) = detect_one(&inputs[k], p, factor)?;
+            log_feature_count(inputs, k, &f);
+            feats[k] = f;
+            factors[k] = used;
+        }
+        let linked: std::collections::HashSet<(usize, usize)> =
+            confirmed(&checked).iter().map(|e| (e.i, e.j)).collect();
+        let again: Vec<(usize, usize)> = pairs
+            .iter()
+            .copied()
+            .filter(|&(i, j)| {
+                (refined.contains(&i) || refined.contains(&j)) && !linked.contains(&(i, j))
+            })
+            .collect();
+        checked.retain(|(e, _)| !again.contains(&(e.i, e.j)));
+        checked.extend(match_and_check(&again, &feats, &thumbs, &pp, obs)?);
+        checked.sort_by_key(|(e, _)| (e.i, e.j));
+    }
+    drop(thumbs);
+    let feature_counts = feats.iter().map(|f| f.points.len()).collect();
     // Logged after sorting, so the output does not depend on scheduling.
-    for e in &edges {
+    for (e, _) in &checked {
         info!(
             "{}",
             t!(
@@ -397,14 +561,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
             )
         );
     }
-    let checked = timings::time(Step::Verify, || verify::check_edges(&thumbs, edges));
-    drop(thumbs);
-    let name = |k: usize| {
-        inputs[k]
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
+    let name = |k: usize| file_name(inputs, k);
     let (mut edges, mut unreliable, mut checks) = (Vec::new(), Vec::new(), Vec::new());
     // Logged here, on the caller's thread, so the GUI sees the warnings.
     for (e, c) in checked {
@@ -465,6 +622,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         edges,
         unreliable,
         checks,
+        refined,
     })
 }
 
@@ -701,6 +859,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn auto_factor() {
+        let f = |w, h| Downscale::Auto.factor_for(Size { w, h });
+        assert_eq!(f(2480, 3508), 2.0); // A4, 300 dpi
+        assert_eq!(f(4960, 7016), 4.0); // A4, 600 dpi
+        assert_eq!(f(1240, 1754), 1.0); // 2.2 Mp
+        assert_eq!(f(100, 100), 1.0);
+        assert_eq!(
+            Downscale::Factor(2.5).factor_for(Size { w: 10, h: 10 }),
+            2.5
+        );
+        assert_eq!(finer(4.0), Some(2.0));
+        assert_eq!(finer(3.0), Some(1.0));
+        assert_eq!(finer(2.5), Some(1.0));
+        assert_eq!(finer(1.0), None);
+        assert_eq!("AUTO".parse::<Downscale>(), Ok(Downscale::Auto));
+        assert_eq!("2".parse::<Downscale>(), Ok(Downscale::Factor(2.0)));
+        assert!("x".parse::<Downscale>().is_err());
+    }
+
+    /// Ш-1: tiles outside the largest group, and lone tiles, are searched
+    /// again; tiles already at full size are not.
+    #[test]
+    fn which_tiles_are_refined() {
+        let edge = |i, j| Edge {
+            i,
+            j,
+            model: crate::Rigid::identity(),
+            num_inliers: 20,
+            src_pts: Vec::new(),
+            dst_pts: Vec::new(),
+        };
+        let f = [2.0; 6];
+        assert!(tiles_to_refine(3, &[edge(0, 1), edge(1, 2)], &f[..3]).is_empty());
+        // {0,1,2} {3,4} {5}
+        let e = [edge(0, 1), edge(1, 2), edge(3, 4)];
+        assert_eq!(tiles_to_refine(6, &e, &f), vec![3, 4, 5]);
+        assert_eq!(
+            tiles_to_refine(6, &e, &[2.0, 2.0, 2.0, 1.0, 2.0, 1.0]),
+            vec![4]
+        );
+        // Two lone tiles: both.
+        assert_eq!(tiles_to_refine(2, &[], &[4.0, 4.0]), vec![0, 1]);
+    }
+
+    #[test]
     fn destination_rules() {
         let d = std::env::temp_dir().join(format!("fs-dest-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -730,11 +933,11 @@ mod tests {
         assert!(StitchOptions::default().validate().is_ok());
         for bad in [
             StitchOptions {
-                downscale: f64::NAN,
+                downscale: Downscale::Factor(f64::NAN),
                 ..Default::default()
             },
             StitchOptions {
-                downscale: 0.0,
+                downscale: Downscale::Factor(0.0),
                 ..Default::default()
             },
             StitchOptions {

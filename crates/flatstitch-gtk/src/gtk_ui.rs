@@ -271,7 +271,15 @@ fn build(state: &Shared) {
         1,
         set.sharpen_power,
     );
+    let downscale_auto = gtk::CheckButton::with_label(&t!("gui.advanced.downscale_auto"));
+    downscale_auto.set_active(set.downscale_auto);
+    downscale.set_sensitive(!set.downscale_auto);
+    {
+        let spin = downscale.clone();
+        downscale_auto.connect_toggled(move |b| spin.set_sensitive(!b.is_active()));
+    }
     a1.append(&gtk::Label::new(Some(&t!("gui.advanced.downscale_label"))));
+    a1.append(&downscale_auto);
     a1.append(&downscale);
     a1.append(&gtk::Label::new(Some(&t!(
         "gui.advanced.min_inliers_label"
@@ -349,6 +357,11 @@ fn build(state: &Shared) {
         .bundle_adjustment =
         b.is_active());
     on_change!(orient, connect_toggled, |st, b| st.c.settings.auto_orient =
+        b.is_active());
+    on_change!(downscale_auto, connect_toggled, |st, b| st
+        .c
+        .settings
+        .downscale_auto =
         b.is_active());
     on_change!(downscale, connect_value_changed, |st, b| st
         .c

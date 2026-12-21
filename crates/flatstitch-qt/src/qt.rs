@@ -21,6 +21,7 @@ mod ffi {
         background: i32,
         bundle: bool,
         orient: bool,
+        downscale_auto: bool,
         downscale: f64,
         min_inliers: i32,
         sharpen: f64,
@@ -224,6 +225,7 @@ impl Backend {
             background: index_of(&BACKGROUNDS, &st.background),
             bundle: st.bundle_adjustment,
             orient: st.auto_orient,
+            downscale_auto: st.downscale_auto,
             downscale: st.downscale,
             min_inliers: st.min_inliers as i32,
             sharpen: st.sharpen_power,
@@ -238,6 +240,7 @@ impl Backend {
         st.background = pick(&BACKGROUNDS, u.background);
         st.bundle_adjustment = u.bundle;
         st.auto_orient = u.orient;
+        st.downscale_auto = u.downscale_auto;
         st.downscale = u.downscale;
         st.min_inliers = u.min_inliers.max(0) as usize;
         st.sharpen_power = u.sharpen;

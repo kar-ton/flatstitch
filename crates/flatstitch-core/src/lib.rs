@@ -29,4 +29,4 @@ pub mod verify;
 pub use error::{Result, StitchError};
 pub use geometry::{Point, Rigid};
 pub use graph::{Edge, Poses};
-pub use pipeline::{stitch, Background, NoObserver, Observer, Stage, StitchOptions};
+pub use pipeline::{stitch, Background, Downscale, NoObserver, Observer, Stage, StitchOptions};
