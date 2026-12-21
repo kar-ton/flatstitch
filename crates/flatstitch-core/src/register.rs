@@ -241,7 +241,8 @@ mod tests {
         let e = register_pair(0, 1, &fi, &fj, &p).unwrap().unwrap();
         assert_eq!(e.num_inliers, n - n / 3, "{:?}", e.model);
         assert!((e.model.t.x - 80.0).abs() < 1e-6 && (e.model.t.y - 20.0).abs() < 1e-6);
-        // Inlier coordinates come back in full-size pixels too.
-        assert!((e.src_pts[0].x - 40.0).abs() < 1e-6);
+        // Inlier coordinates come back in full-size pixels too: working
+        // pixel 10 is centred on full-size (10 + 0.5) · 4 − 0.5 (Я-2).
+        assert!((e.src_pts[0].x - 41.5).abs() < 1e-6);
     }
 }

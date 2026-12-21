@@ -119,13 +119,14 @@ impl Features {
         idx
     }
 
-    /// Keypoint `k` in full-size tile coordinates.
+    /// Keypoint `k` in full-size tile coordinates. Pixel x of a copy
+    /// reduced s times covers full-size pixels s·x … s·x + s − 1, so its
+    /// centre is (x + 0.5)·s − 0.5 (Я-2); plain x·s would shift a turned
+    /// tile by about s − 1 pixels.
     pub fn full_size(&self, k: usize) -> [f64; 2] {
         let q = self.points[k];
-        [
-            f64::from(q[0]) * self.scale[0],
-            f64::from(q[1]) * self.scale[1],
-        ]
+        let f = |v: f32, s: f64| (f64::from(v) + 0.5) * s - 0.5;
+        [f(q[0], self.scale[0]), f(q[1], self.scale[1])]
     }
 }
 
@@ -145,11 +146,22 @@ pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Fea
             d.detect_and_compute(gray, &core::no_array(), &mut kps, &mut desc, false)?;
         }
     }
+    // SIFT's pyramid starts from a copy enlarged twice by bilinear
+    // resizing, which maps enlarged pixel x' to x'/2 − 0.25, while OpenCV
+    // returns x'/2: keypoints come out 0.25 px right of and below where
+    // they are (Я-2). Correcting it here keeps the same features;
+    // enable_precise_upscale also removes the shift but changes the
+    // features, and made s12 and s30n less accurate (0.038 → 0.047 and
+    // 0.042 → 0.065 px).
+    let shift = match detector {
+        Detector::Sift => 0.25,
+        Detector::Orb => 0.0,
+    };
     let points = kps
         .iter()
         .map(|k| {
             let p = k.pt();
-            [p.x, p.y]
+            [p.x - shift, p.y - shift]
         })
         .collect();
     let strength = kps.iter().map(|k| k.response()).collect();
