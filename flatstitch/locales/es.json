@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "Hay {pixels} píxeles sin ninguna fuente dentro del área unida ({percent}% del lienzo) - normalmente son finas cuñas en los bordes por una ligera rotación del escaneo. Si esto es visible en el resultado, aumente la superposición entre escaneos vecinos.",
   "pipeline.log.saved": "Guardado: {path}",
   "registration.log.inliers": "  {i} <-> {j}: {n} coincidencias válidas",
+  "registration.log.kernel": "Comparación de descriptores: versión {kernel}",
   "registration.log.link_confirmed": "  {i} <-> {j}: los píxeles coinciden (NCC {ncc}), enlace aceptado",
   "registration.log.link_rejected": "  {i} <-> {j}: los píxeles no coinciden (NCC {ncc}), enlace falso descartado",
   "registration.log.parallel_start": "Comparando pares en paralelo ({n} procesos)...",

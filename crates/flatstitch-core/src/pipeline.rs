@@ -620,6 +620,10 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         reproj_thresh: p.reproj_thresh,
         min_inliers: p.min_inliers,
     };
+    if p.detector == Detector::Sift {
+        let kernel = flatstitch_simd::kernel(128);
+        tracing::debug!("{}", t!("registration.log.kernel", kernel = kernel));
+    }
     let pairs: Vec<(usize, usize)> = (0..n)
         .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
         .collect();

@@ -1,0 +1,16 @@
+[package]
+name = "flatstitch-simd"
+description = "Processor-specific kernels of flatstitch: the only crate allowed unsafe code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+# Not `workspace = true`: the workspace forbids unsafe code, and this
+# crate exists to hold the little there is (TZ 2.1, N-4, Ш-9).
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"

@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "W obrębie połączonego obszaru jest {pixels} pikseli bez żadnego źródła ({percent}% płótna) - zwykle są to cienkie kliny przy krawędziach spowodowane niewielkim obrotem skanu. Jeśli jest to widoczne na wyniku, zwiększ nakładanie się sąsiednich skanów.",
   "pipeline.log.saved": "Zapisano: {path}",
   "registration.log.inliers": "  {i} <-> {j}: {n} punktów zgodnych",
+  "registration.log.kernel": "Dopasowywanie deskryptorów: wersja {kernel}",
   "registration.log.link_confirmed": "  {i} <-> {j}: piksele zgodne (NCC {ncc}), połączenie przyjęte",
   "registration.log.link_rejected": "  {i} <-> {j}: piksele niezgodne (NCC {ncc}), fałszywe połączenie odrzucone",
   "registration.log.parallel_start": "Porównywanie par równolegle ({n} procesów)...",

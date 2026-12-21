@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "Innerhalb des zusammengefügten Bereichs gibt es {pixels} Pixel ohne jede Quelle ({percent}% der Leinwand) - meist dünne Keile an den Rändern durch eine leichte Scan-Rotation. Falls dies im Ergebnis sichtbar ist, erhöhen Sie die Überlappung benachbarter Scans.",
   "pipeline.log.saved": "Gespeichert: {path}",
   "registration.log.inliers": "  {i} <-> {j}: {n} Inlier",
+  "registration.log.kernel": "Deskriptorabgleich: Version {kernel}",
   "registration.log.link_confirmed": "  {i} <-> {j}: Pixel stimmen überein (NCC {ncc}), Verbindung übernommen",
   "registration.log.link_rejected": "  {i} <-> {j}: Pixel stimmen nicht überein (NCC {ncc}), falsche Verbindung verworfen",
   "registration.log.parallel_start": "Vergleiche Paare parallel ({n} Prozesse)...",

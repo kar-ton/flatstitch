@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/flatstitch-core",
     "crates/flatstitch-i18n",
+    "crates/flatstitch-simd",
     "crates/flatstitch-launcher",
     "crates/flatstitch-cli",
     "crates/flatstitch-app",

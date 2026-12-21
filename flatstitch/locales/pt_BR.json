@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "Há {pixels} pixels sem nenhuma fonte dentro da área unida ({percent}% da tela) - geralmente finas cunhas nas bordas devido a uma leve rotação da digitalização. Se isso for visível no resultado, aumente a sobreposição entre digitalizações vizinhas.",
   "pipeline.log.saved": "Salvo: {path}",
   "registration.log.inliers": "  {i} <-> {j}: {n} inliers",
+  "registration.log.kernel": "Comparação de descritores: versão {kernel}",
   "registration.log.link_confirmed": "  {i} <-> {j}: os pixels coincidem (NCC {ncc}), ligação aceita",
   "registration.log.link_rejected": "  {i} <-> {j}: os pixels não coincidem (NCC {ncc}), ligação falsa descartada",
   "registration.log.parallel_start": "Comparando pares em paralelo ({n} processos)...",

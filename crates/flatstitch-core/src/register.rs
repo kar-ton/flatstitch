@@ -108,10 +108,8 @@ mod tests {
     /// `n` random SIFT-like descriptors, far enough apart to match only
     /// themselves.
     fn descriptors(n: usize, rng: &mut Pcg32) -> Descriptors {
-        let data = (0..n * 128)
-            .map(|_| (rng.next_u32() % 256) as f32)
-            .collect();
-        Descriptors::Float { cols: 128, data }
+        let data = (0..n * 128).map(|_| (rng.next_u32() % 256) as u8).collect();
+        Descriptors::Sift { cols: 128, data }
     }
 
     /// Ш-1: `reproj_thresh` is in full-size pixels. On a copy reduced 4

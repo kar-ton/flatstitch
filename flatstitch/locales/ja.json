@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "結合領域内に、どの元画像にも属さないピクセルが {pixels} 個あります（キャンバスの {percent}%）- 通常はスキャンのわずかな回転による端の細いくさび状の部分です。結果でこれが目立つ場合は、隣接するスキャン同士の重なりを増やしてください。",
   "pipeline.log.saved": "保存しました: {path}",
   "registration.log.inliers": "  {i} <-> {j}: インライア {n} 個",
+  "registration.log.kernel": "記述子の照合: {kernel} 版",
   "registration.log.link_confirmed": "  {i} <-> {j}: ピクセルが一致 (NCC {ncc})、リンクを採用",
   "registration.log.link_rejected": "  {i} <-> {j}: ピクセルが一致しません (NCC {ncc})、誤ったリンクを破棄",
   "registration.log.parallel_start": "ペアを並列に比較しています（{n} プロセス）...",

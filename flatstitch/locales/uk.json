@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "У межах зшитої області є {pixels} пікселів без жодного джерела ({percent}% полотна) - зазвичай це тонкі клинці біля країв через невеликий поворот сканів. Якщо це помітно на результаті, збільшіть перекриття сусідніх сканів.",
   "pipeline.log.saved": "Збережено: {path}",
   "registration.log.inliers": "  {i} <-> {j}: {n} інлаєрів",
+  "registration.log.kernel": "Зіставлення дескрипторів: версія {kernel}",
   "registration.log.link_confirmed": "  {i} <-> {j}: пікселі збігаються (NCC {ncc}), звʼязок прийнято",
   "registration.log.link_rejected": "  {i} <-> {j}: пікселі не збігаються (NCC {ncc}), хибний звʼязок відкинуто",
   "registration.log.parallel_start": "Порівнюю пари паралельно ({n} процесів)...",

@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "Ci sono {pixels} pixel privi di qualsiasi sorgente all'interno dell'area unita ({percent}% della tela) - di solito sottili cunei ai bordi dovuti a una leggera rotazione della scansione. Se ciò è visibile nel risultato, aumenta la sovrapposizione tra le scansioni vicine.",
   "pipeline.log.saved": "Salvato: {path}",
   "registration.log.inliers": "  {i} <-> {j}: {n} inlier",
+  "registration.log.kernel": "Confronto dei descrittori: versione {kernel}",
   "registration.log.link_confirmed": "  {i} <-> {j}: i pixel corrispondono (NCC {ncc}), collegamento accettato",
   "registration.log.link_rejected": "  {i} <-> {j}: i pixel non corrispondono (NCC {ncc}), collegamento falso scartato",
   "registration.log.parallel_start": "Confronto delle coppie in parallelo ({n} processi)...",

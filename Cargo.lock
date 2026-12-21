@@ -1227,6 +1227,7 @@ dependencies = [
  "dunce",
  "flate2",
  "flatstitch-i18n",
+ "flatstitch-simd",
  "glob",
  "imagesize",
  "nalgebra",
@@ -1277,6 +1278,10 @@ dependencies = [
  "flatstitch-i18n",
  "pkg-config",
 ]
+
+[[package]]
+name = "flatstitch-simd"
+version = "2.0.0-alpha.1"
 
 [[package]]
 name = "flatstitch-ui"

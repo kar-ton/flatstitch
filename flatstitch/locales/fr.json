@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "Il y a {pixels} pixels sans aucune source dans la zone assemblée ({percent} % du canevas) - généralement de fines cales sur les bords dues à une légère rotation des numérisations. Si cela est visible sur le résultat, augmentez le chevauchement entre les numérisations voisines.",
   "pipeline.log.saved": "Enregistré : {path}",
   "registration.log.inliers": "  {i} <-> {j} : {n} points concordants",
+  "registration.log.kernel": "Appariement des descripteurs : version {kernel}",
   "registration.log.link_confirmed": "  {i} <-> {j} : les pixels concordent (NCC {ncc}), lien conservé",
   "registration.log.link_rejected": "  {i} <-> {j} : les pixels ne concordent pas (NCC {ncc}), faux lien écarté",
   "registration.log.parallel_start": "Comparaison des paires en parallèle ({n} processus)...",

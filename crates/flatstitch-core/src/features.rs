@@ -1,9 +1,11 @@
 //! Feature detection and matching (port of `features.py`). Matches only
-//! supply correspondences; the model fitted to them is rigid.
+//! supply correspondences; the model fitted to them is rigid. SIFT
+//! descriptors are matched by the integer kernel of `flatstitch-simd`
+//! (Ш-2), which finds exactly what OpenCV's `BFMatcher` finds.
 
 use std::str::FromStr;
 
-use opencv::core::{self, DMatch, KeyPoint, Mat, Vector, CV_32F, CV_8U};
+use opencv::core::{self, DMatch, KeyPoint, Mat, Vector, CV_8U};
 use opencv::features::{BFMatcher, ORB_ScoreType, ORB, SIFT};
 use opencv::prelude::*;
 
@@ -44,47 +46,38 @@ impl FromStr for Detector {
 pub enum Descriptors {
     #[default]
     Empty,
-    Float {
-        cols: usize,
-        data: Vec<f32>,
-    },
-    Binary {
-        cols: usize,
-        data: Vec<u8>,
-    },
+    /// SIFT: whole numbers 0…255, compared by Euclidean distance. OpenCV
+    /// gives the same values as `f32`; bytes lose nothing (Ш-2).
+    Sift { cols: usize, data: Vec<u8> },
+    /// ORB: bit strings, compared by Hamming distance.
+    Binary { cols: usize, data: Vec<u8> },
 }
 
 impl Descriptors {
     pub fn rows(&self) -> usize {
         match self {
             Descriptors::Empty => 0,
-            Descriptors::Float { cols, data } => data.len() / cols.max(&1),
-            Descriptors::Binary { cols, data } => data.len() / cols.max(&1),
+            Descriptors::Sift { cols, data } | Descriptors::Binary { cols, data } => {
+                data.len() / cols.max(&1)
+            }
         }
     }
 
-    fn from_mat(m: &Mat) -> Result<Self> {
+    fn from_mat(m: &Mat, detector: Detector) -> Result<Self> {
         if m.empty() || m.rows() == 0 {
             return Ok(Descriptors::Empty);
         }
         let cols = m.cols() as usize;
-        Ok(match m.depth() {
-            CV_32F => Descriptors::Float {
-                cols,
-                data: m.data_typed::<f32>()?.to_vec(),
-            },
-            CV_8U => Descriptors::Binary {
-                cols,
-                data: m.data_typed::<u8>()?.to_vec(),
-            },
-            _ => {
-                let mut f = Mat::default();
-                m.convert_to(&mut f, CV_32F, 1.0, 0.0)?;
-                Descriptors::Float {
-                    cols,
-                    data: f.data_typed::<f32>()?.to_vec(),
-                }
-            }
+        let data = if m.depth() == CV_8U {
+            m.data_typed::<u8>()?.to_vec()
+        } else {
+            let mut b = Mat::default();
+            m.convert_to(&mut b, CV_8U, 1.0, 0.0)?;
+            b.data_typed::<u8>()?.to_vec()
+        };
+        Ok(match detector {
+            Detector::Sift => Descriptors::Sift { cols, data },
+            Detector::Orb => Descriptors::Binary { cols, data },
         })
     }
 }
@@ -129,7 +122,7 @@ pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Fea
     let mut desc = Mat::default();
     match detector {
         Detector::Sift => {
-            let mut d = SIFT::create(n, 3, 0.04, 10.0, 1.6, false)?;
+            let mut d = SIFT::create_with_descriptor_type(n, 3, 0.04, 10.0, 1.6, CV_8U, false)?;
             d.detect_and_compute(gray, &core::no_array(), &mut kps, &mut desc, false)?;
         }
         Detector::Orb => {
@@ -146,33 +139,34 @@ pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Fea
         .collect();
     Ok(Features {
         points,
-        descriptors: Descriptors::from_mat(&desc)?,
+        descriptors: Descriptors::from_mat(&desc, detector)?,
         scale: [1.0, 1.0],
     })
 }
 
 /// kNN (k = 2) brute-force matching with Lowe's ratio test. Returns
-/// `(query index in a, train index in b)` pairs in OpenCV's order.
+/// `(query index in a, train index in b)` pairs in query order.
 pub fn match_descriptors(
     a: &Descriptors,
     b: &Descriptors,
-    detector: Detector,
+    _detector: Detector,
     ratio: f64,
 ) -> Result<Vec<(usize, usize)>> {
     if a.rows() < 2 || b.rows() < 2 {
         return Ok(Vec::new());
     }
-    let mut knn = Vector::<Vector<DMatch>>::new();
-    let norm = match detector {
-        Detector::Orb => core::NORM_HAMMING,
-        Detector::Sift => core::NORM_L2,
-    };
-    let matcher = BFMatcher::new(norm, false)?;
+    // Python compares in double precision.
+    let passes = |best: f32, second: f32| f64::from(best) < ratio * f64::from(second);
     match (a, b) {
-        (Descriptors::Float { cols: ca, data: da }, Descriptors::Float { cols: cb, data: db }) => {
-            let qa = Mat::new_rows_cols_with_data((da.len() / ca) as i32, *ca as i32, da)?;
-            let tb = Mat::new_rows_cols_with_data((db.len() / cb) as i32, *cb as i32, db)?;
-            matcher.knn_train_match(&qa, &tb, &mut knn, 2, &core::no_array(), false)?;
+        (Descriptors::Sift { cols: ca, data: da }, Descriptors::Sift { cols: cb, data: db })
+            if ca == cb =>
+        {
+            Ok(flatstitch_simd::knn2(da, db, *ca)
+                .into_iter()
+                .enumerate()
+                .filter(|(_, k)| k.second != u32::MAX && passes(k.best_dist, k.second_dist))
+                .map(|(i, k)| (i, k.best as usize))
+                .collect())
         }
         (
             Descriptors::Binary { cols: ca, data: da },
@@ -180,21 +174,28 @@ pub fn match_descriptors(
         ) => {
             let qa = Mat::new_rows_cols_with_data((da.len() / ca) as i32, *ca as i32, da)?;
             let tb = Mat::new_rows_cols_with_data((db.len() / cb) as i32, *cb as i32, db)?;
-            matcher.knn_train_match(&qa, &tb, &mut knn, 2, &core::no_array(), false)?;
+            let mut knn = Vector::<Vector<DMatch>>::new();
+            BFMatcher::new(core::NORM_HAMMING, false)?.knn_train_match(
+                &qa,
+                &tb,
+                &mut knn,
+                2,
+                &core::no_array(),
+                false,
+            )?;
+            let mut good = Vec::new();
+            for pair in knn.iter() {
+                if pair.len() != 2 {
+                    continue;
+                }
+                let m = pair.get(0)?;
+                let n = pair.get(1)?;
+                if passes(m.distance, n.distance) {
+                    good.push((m.query_idx as usize, m.train_idx as usize));
+                }
+            }
+            Ok(good)
         }
-        _ => return Ok(Vec::new()),
+        _ => Ok(Vec::new()),
     }
-    let mut good = Vec::new();
-    for pair in knn.iter() {
-        if pair.len() != 2 {
-            continue;
-        }
-        let m = pair.get(0)?;
-        let n = pair.get(1)?;
-        // Python compares in double precision.
-        if f64::from(m.distance) < ratio * f64::from(n.distance) {
-            good.push((m.query_idx as usize, m.train_idx as usize));
-        }
-    }
-    Ok(good)
 }

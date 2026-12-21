@@ -59,6 +59,7 @@
   "pipeline.warning.gap_pixels": "There are {pixels} pixels with no source coverage inside the stitched area ({percent}% of the canvas) - usually thin wedges at the edges from a slight scan rotation. If this is visible in the result, increase the overlap between neighboring scans.",
   "pipeline.log.saved": "Saved: {path}",
   "registration.log.inliers": "  {i} <-> {j}: {n} inliers",
+  "registration.log.kernel": "Descriptor matching: {kernel} version",
   "registration.log.link_confirmed": "  {i} <-> {j}: pixels match (NCC {ncc}), link kept",
   "registration.log.link_rejected": "  {i} <-> {j}: pixels do not match (NCC {ncc}), false link dropped",
   "registration.log.parallel_start": "Comparing pairs in parallel ({n} processes)...",
