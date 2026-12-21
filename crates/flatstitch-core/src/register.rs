@@ -4,8 +4,8 @@
 use rayon::prelude::*;
 
 use crate::error::{Result, StitchError};
-use crate::features::{match_descriptors, Detector, Features};
-use crate::geometry::Point;
+use crate::features::{match_descriptors, Descriptors, Detector, Features};
+use crate::geometry::{Point, Rigid};
 use crate::graph::Edge;
 use crate::ransac::{estimate_rigid, RansacParams};
 use crate::timings::{self, Step};
@@ -71,6 +71,98 @@ pub fn register_pair(
     }))
 }
 
+/// Quick look at a pair for the pair selection (Ш-3).
+#[derive(Clone, Debug)]
+pub struct QuickParams {
+    pub ratio: f64,
+    /// RANSAC threshold, full-size pixels.
+    pub reproj_thresh: f64,
+    pub min_inliers: usize,
+    pub max_iters: usize,
+}
+
+impl Default for QuickParams {
+    /// The values the pair selection was measured with.
+    fn default() -> Self {
+        QuickParams {
+            ratio: 0.8,
+            reproj_thresh: 4.0,
+            min_inliers: 4,
+            max_iters: 500,
+        }
+    }
+}
+
+/// The strongest features of a tile as one descriptor block, for
+/// [`quick_model`].
+pub struct Strongest {
+    idx: Vec<usize>,
+    desc: Vec<u8>,
+    cols: usize,
+}
+
+impl Strongest {
+    /// The `n` strongest features of `f`; empty unless SIFT.
+    pub fn of(f: &Features, n: usize) -> Strongest {
+        match &f.descriptors {
+            Descriptors::Sift { cols, data } => {
+                let idx = f.strongest(n);
+                let mut desc = Vec::with_capacity(idx.len() * cols);
+                for &k in &idx {
+                    desc.extend_from_slice(&data[k * cols..(k + 1) * cols]);
+                }
+                Strongest {
+                    idx,
+                    desc,
+                    cols: *cols,
+                }
+            }
+            _ => Strongest {
+                idx: Vec::new(),
+                desc: Vec::new(),
+                cols: 0,
+            },
+        }
+    }
+}
+
+/// Model of tile i against tile j from i's strongest features matched
+/// with all of j's (Ш-3); `None` when they do not agree on one.
+pub fn quick_model(si: &Strongest, fi: &Features, fj: &Features, q: &QuickParams) -> Option<Rigid> {
+    let Descriptors::Sift { cols, data } = &fj.descriptors else {
+        return None;
+    };
+    if si.cols != *cols || si.idx.len() < 2 || fj.points.len() < 2 {
+        return None;
+    }
+    let matches: Vec<(usize, usize)> = flatstitch_simd::knn2(&si.desc, data, *cols)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, k)| {
+            k.second != u32::MAX && f64::from(k.best_dist) < q.ratio * f64::from(k.second_dist)
+        })
+        .map(|(a, k)| (si.idx[a], k.best as usize))
+        .collect();
+    if matches.len() <= q.min_inliers {
+        return None;
+    }
+    let pt = |f: &Features, k: usize| {
+        let p = f.full_size(k);
+        Point::new(p[0], p[1])
+    };
+    let src: Vec<Point> = matches.iter().map(|&(a, _)| pt(fi, a)).collect();
+    let dst: Vec<Point> = matches.iter().map(|&(_, b)| pt(fj, b)).collect();
+    let rp = RansacParams {
+        reproj_thresh: q.reproj_thresh,
+        min_inliers: q.min_inliers,
+        max_iters: q.max_iters,
+        ..RansacParams::default()
+    };
+    estimate_rigid(&src, &dst, &rp)
+        .filter(|r| r.num_inliers >= q.min_inliers)
+        .map(|r| r.model)
+}
+
 /// Register `pairs` in parallel. Edges come back sorted by `(i, j)`
 /// whatever the scheduling. `on_pair` is called after each pair with the
 /// number finished so far; returning `false` cancels.
@@ -130,11 +222,13 @@ mod tests {
             .collect();
         let fi = Features {
             points,
+            strength: Vec::new(),
             descriptors: desc.clone(),
             scale: [4.0, 4.0],
         };
         let fj = Features {
             points: shifted,
+            strength: Vec::new(),
             descriptors: desc,
             scale: [4.0, 4.0],
         };

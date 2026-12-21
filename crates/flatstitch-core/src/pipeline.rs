@@ -23,7 +23,7 @@ use crate::graph::{connected_components, initial_poses, max_spanning_tree, Edge,
 use crate::image::{self, Depth};
 use crate::memory;
 use crate::orient::snap_output_orientation;
-use crate::register::{register_pairs, PairParams};
+use crate::register::{quick_model, register_pairs, PairParams, QuickParams, Strongest};
 use crate::tiff_out::{save_tiff, Compression};
 use crate::timings::{self, Step};
 use crate::verify::{self, Thumb, Verdict};
@@ -65,6 +65,11 @@ impl FromStr for Background {
 /// whole number, because area interpolation by a fractional factor
 /// shifts features (s12: 1.1 px error at 2.09 against 0.04 px at 2).
 pub const WORK_PIXELS: f64 = 2.0e6;
+
+/// Strongest features per tile matched in the pair selection (Ш-3).
+pub const PAIR_SELECTION_FEATURES: usize = 500;
+/// A pair whose quick model gives a lower NCC is not matched in full.
+const PAIR_SELECTION_NCC: f64 = 0.3;
 
 /// How much a tile is reduced before feature detection (Ш-1).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -137,6 +142,10 @@ pub struct StitchOptions {
     /// Memory budget in megabytes; `None` means 70 % of the available
     /// memory (Ш-7).
     pub max_memory_mb: Option<u64>,
+    /// Strongest features of each tile used to choose the pairs worth
+    /// matching in full (Ш-3); 0 matches every pair. Not a command-line
+    /// option.
+    pub pair_selection: usize,
     /// Replace an existing output file (К-5). An input scan is never
     /// replaced, with or without it.
     pub overwrite: bool,
@@ -160,6 +169,7 @@ impl Default for StitchOptions {
             auto_orient: true,
             jobs: 0,
             max_memory_mb: None,
+            pair_selection: PAIR_SELECTION_FEATURES,
             overwrite: false,
         }
     }
@@ -331,6 +341,19 @@ pub struct Registration {
     pub checks: Vec<LinkCheck>,
     /// Tiles searched a second time at twice the resolution (Ш-1).
     pub refined: Vec<usize>,
+    pub pairs: PairCounts,
+}
+
+/// How many pairs were matched in full, and why (Ш-3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PairCounts {
+    /// Every pair of tiles.
+    pub all: usize,
+    /// Chosen by the pair selection.
+    pub selected: usize,
+    /// Pairs between groups, matched because the selected pairs left
+    /// several groups.
+    pub between_groups: usize,
 }
 
 /// One link found from features and what the pixel check said of it.
@@ -563,6 +586,50 @@ fn tiles_to_refine(n: usize, edges: &[Edge], factors: &[f64]) -> Vec<usize> {
     out
 }
 
+/// Links the pixel check confirmed.
+fn confirmed_edges(c: &[(Edge, verify::Check)]) -> Vec<Edge> {
+    c.iter()
+        .filter(|(_, k)| k.verdict == Verdict::Confirmed)
+        .map(|(e, _)| e.clone())
+        .collect()
+}
+
+/// Ш-3: the pairs worth matching in full. One tile's strongest features
+/// are matched with all of the other tile's, and the model they agree on
+/// must be confirmed by the pixels with NCC of at least 0.3; trying both
+/// directions keeps more weak overlaps (s30: 84 of 89 true links against
+/// 80) at the same cost. A blank overlap cannot be judged and stays a
+/// candidate, so it is still reported (К-1).
+fn select_pairs(
+    pairs: &[(usize, usize)],
+    feats: &[Features],
+    thumbs: &[Thumb],
+    p: &StitchOptions,
+) -> Vec<(usize, usize)> {
+    use rayon::prelude::*;
+    if p.pair_selection == 0 || p.detector != Detector::Sift {
+        return pairs.to_vec();
+    }
+    let strongest: Vec<Strongest> = feats
+        .par_iter()
+        .map(|f| Strongest::of(f, p.pair_selection))
+        .collect();
+    let q = QuickParams::default();
+    pairs
+        .par_iter()
+        .copied()
+        .filter(|&(i, j)| {
+            let looks_linked = |a: usize, b: usize| {
+                quick_model(&strongest[a], &feats[a], &feats[b], &q).is_some_and(|m| {
+                    let c = verify::check(&thumbs[a], &thumbs[b], &m);
+                    c.verdict == Verdict::Unreliable || c.ncc >= PAIR_SELECTION_NCC
+                })
+            };
+            looks_linked(i, j) || looks_linked(j, i)
+        })
+        .collect()
+}
+
 /// Match `pairs` and check every link found by its pixels (К-1).
 fn match_and_check(
     pairs: &[(usize, usize)],
@@ -627,16 +694,59 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
     let pairs: Vec<(usize, usize)> = (0..n)
         .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
         .collect();
-    let mut checked = match_and_check(&pairs, &feats, &thumbs, &pp, obs)?;
+    let selected = timings::time(Step::PairSelection, || {
+        select_pairs(&pairs, &feats, &thumbs, p)
+    });
+    check(obs)?;
+    info!(
+        "{}",
+        t!(
+            "pipeline.log.pairs_selected",
+            n = selected.len(),
+            total = pairs.len()
+        )
+    );
+    let mut checked = match_and_check(&selected, &feats, &thumbs, &pp, obs)?;
+    let mut counts = PairCounts {
+        all: pairs.len(),
+        selected: selected.len(),
+        between_groups: 0,
+    };
+
+    // Ш-3: the selection may miss a weak overlap. If the links leave
+    // several groups, every pair between groups is matched in full.
+    let groups = connected_components(n, &confirmed_edges(&checked));
+    if groups.len() > 1 {
+        let mut group_of = vec![0; n];
+        for (g, members) in groups.iter().enumerate() {
+            for &k in members {
+                group_of[k] = g;
+            }
+        }
+        let tried: std::collections::HashSet<(usize, usize)> = selected.iter().copied().collect();
+        let between: Vec<(usize, usize)> = pairs
+            .iter()
+            .copied()
+            .filter(|&(i, j)| group_of[i] != group_of[j] && !tried.contains(&(i, j)))
+            .collect();
+        if !between.is_empty() {
+            info!(
+                "{}",
+                t!(
+                    "pipeline.log.pairs_between_groups",
+                    groups = groups.len(),
+                    n = between.len()
+                )
+            );
+            counts.between_groups = between.len();
+            checked.extend(match_and_check(&between, &feats, &thumbs, &pp, obs)?);
+            checked.sort_by_key(|(e, _)| (e.i, e.j));
+        }
+    }
 
     // Ш-1: a tile left out at the working resolution is searched again at
     // twice the resolution, and its unconfirmed pairs matched again.
-    let confirmed = |c: &[(Edge, verify::Check)]| -> Vec<Edge> {
-        c.iter()
-            .filter(|(_, k)| k.verdict == Verdict::Confirmed)
-            .map(|(e, _)| e.clone())
-            .collect()
-    };
+    let confirmed = confirmed_edges;
     // A finer copy costs about four times the memory: tiles that would
     // not fit the budget keep their first search.
     let budget = memory::budget(p.max_memory_mb);
@@ -751,6 +861,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         unreliable,
         checks,
         refined,
+        pairs: counts,
     })
 }
 

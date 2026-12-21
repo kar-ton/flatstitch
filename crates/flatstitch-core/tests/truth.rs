@@ -110,13 +110,13 @@ fn accuracy(inputs: &[PathBuf], truth: &[Rigid]) -> (f64, usize, usize, Vec<Vec<
     a
 }
 
-/// [`accuracy`] with options `p`; also the tiles searched again (Ш-1).
+/// [`accuracy`] with options `p`; also the registration.
 #[allow(clippy::type_complexity)]
 fn accuracy_with(
     inputs: &[PathBuf],
     truth: &[Rigid],
     p: &StitchOptions,
-) -> ((f64, usize, usize, Vec<Vec<usize>>), Vec<usize>) {
+) -> ((f64, usize, usize, Vec<Vec<usize>>), Registration) {
     let reg = register(inputs, p, &NoObserver).unwrap();
     let groups = layout_groups(&reg, p);
     let mut worst = 0.0f64;
@@ -143,10 +143,8 @@ fn accuracy_with(
         })
         .count();
     let members = groups.iter().map(|g| g.members.clone()).collect();
-    (
-        (worst, false_links, reg.edges.len(), members),
-        reg.refined.clone(),
-    )
+    let links = reg.edges.len();
+    ((worst, false_links, links, members), reg)
 }
 
 fn check_set(name: &str, ext: &str) {
@@ -187,7 +185,8 @@ fn weak_overlap_searched_again_at_twice_the_resolution() {
         downscale: Downscale::Factor(8.0),
         ..Default::default()
     };
-    let ((worst, bad, links, groups), refined) = accuracy_with(&inputs, &truth, &p);
+    let ((worst, bad, links, groups), reg) = accuracy_with(&inputs, &truth, &p);
+    let refined = &reg.refined;
     eprintln!("1/8: error {worst:.3} px, links {links}, groups {groups:?}, refined {refined:?}");
     assert!(!refined.is_empty());
     assert_eq!(groups.len(), 1, "groups {groups:?}");
@@ -195,6 +194,34 @@ fn weak_overlap_searched_again_at_twice_the_resolution() {
     // The half-pixel shift of reduced copies (Я-2) grows with the factor;
     // the bound is tightened once it is fixed.
     assert!(worst <= 5.0, "error {worst:.3} px");
+}
+
+/// Ш-3: with only 15 strongest features the pair selection misses weak
+/// overlaps of grid9_gray16 and the selected pairs leave several groups.
+/// Matching every pair between groups in full must join them again.
+#[test]
+fn pair_selection_does_not_split_a_group() {
+    let Some(fx) = fixtures() else { return };
+    let dir = fx.join("grid9_gray16");
+    let inputs = sorted_files(&dir, "tif");
+    let truth = truth_poses(&dir.join("truth.json"));
+    let p = StitchOptions {
+        pair_selection: 15,
+        ..Default::default()
+    };
+    let ((worst, bad, links, groups), reg) = accuracy_with(&inputs, &truth, &p);
+    eprintln!(
+        "15 features: pairs {:?}, links {links}, groups {groups:?}, error {worst:.3} px",
+        reg.pairs
+    );
+    assert!(reg.pairs.selected < reg.pairs.all);
+    assert!(reg.pairs.between_groups > 0, "{:?}", reg.pairs);
+    assert_eq!(groups.len(), 1, "groups {groups:?}");
+    assert_eq!(bad, 0);
+    assert!(
+        worst <= MAX_ERROR_PX,
+        "error {worst:.3} px > {MAX_ERROR_PX}"
+    );
 }
 
 #[test]

@@ -87,6 +87,8 @@ impl Descriptors {
 pub struct Features {
     /// Positions in the working copy the features were found on.
     pub points: Vec<[f32; 2]>,
+    /// Detector response of each feature: larger is stronger (Ш-3).
+    pub strength: Vec<f32>,
     pub descriptors: Descriptors,
     /// Size of the full tile over size of the working copy, per axis
     /// (Ш-1): `[1, 1]` when detection ran at full size.
@@ -97,6 +99,7 @@ impl Default for Features {
     fn default() -> Self {
         Features {
             points: Vec::new(),
+            strength: Vec::new(),
             descriptors: Descriptors::Empty,
             scale: [1.0, 1.0],
         }
@@ -104,6 +107,18 @@ impl Default for Features {
 }
 
 impl Features {
+    /// Indices of the `n` strongest features, strongest first; equal
+    /// ones keep the detector's order.
+    pub fn strongest(&self, n: usize) -> Vec<usize> {
+        let mut idx: Vec<usize> = (0..self.points.len()).collect();
+        idx.sort_by(|&a, &b| {
+            let s = |k: usize| self.strength.get(k).copied().unwrap_or(0.0);
+            s(b).total_cmp(&s(a))
+        });
+        idx.truncate(n);
+        idx
+    }
+
     /// Keypoint `k` in full-size tile coordinates.
     pub fn full_size(&self, k: usize) -> [f64; 2] {
         let q = self.points[k];
@@ -137,8 +152,10 @@ pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Fea
             [p.x, p.y]
         })
         .collect();
+    let strength = kps.iter().map(|k| k.response()).collect();
     Ok(Features {
         points,
+        strength,
         descriptors: Descriptors::from_mat(&desc, detector)?,
         scale: [1.0, 1.0],
     })

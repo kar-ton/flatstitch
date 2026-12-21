@@ -13,6 +13,8 @@ pub enum Step {
     Decode,
     /// Grey copy, downscale and feature detection of one tile.
     Features,
+    /// Choosing the pairs worth matching (Ш-3), wall time.
+    PairSelection,
     /// The whole pairwise registration stage (wall time).
     Matching,
     /// Descriptor matching of one pair; pairs run in parallel.
@@ -32,9 +34,10 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 10] = [
+    pub const ALL: [Step; 11] = [
         Step::Decode,
         Step::Features,
+        Step::PairSelection,
         Step::Matching,
         Step::MatchPair,
         Step::Ransac,
@@ -50,6 +53,7 @@ impl Step {
         match self {
             Step::Decode => "decode",
             Step::Features => "features",
+            Step::PairSelection => "pair_selection",
             Step::Matching => "matching",
             Step::MatchPair => "match_pair",
             Step::Ransac => "ransac",

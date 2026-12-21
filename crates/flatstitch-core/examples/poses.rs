@@ -2,10 +2,11 @@
 //! `edges` are the links used; `candidates` are all links found from
 //! features with their pixel check: `[i, j, inliers, theta, tx, ty, ncc,
 //! overlap, std_i, std_j, verdict]`. `refined`: tiles searched again at
-//! twice the resolution (Ш-1).
+//! twice the resolution (Ш-1). `pairs`: `[all, selected, between groups]`
+//! (Ш-3).
 //!
 //! Usage: `poses <folder> [downscale=2] [max_features=2000] [min_inliers=40]
-//! [reproj_thresh=3] [ba=0]`. Options left out keep the program's defaults.
+//! [reproj_thresh=3] [ba=0] [pair_selection=500] [jobs=0]`. Options left out keep the program's defaults.
 
 use flatstitch_core::inputs::gather_input_paths;
 use flatstitch_core::pipeline::{layout_groups, register, with_jobs, StitchOptions};
@@ -25,12 +26,14 @@ fn main() {
             "min_inliers" => p.min_inliers = v.parse().expect("min_inliers"),
             "reproj_thresh" => p.reproj_thresh = v.parse().expect("reproj_thresh"),
             "ba" => p.bundle_adjustment = v != "0",
+            "pair_selection" => p.pair_selection = v.parse().expect("pair_selection"),
+            "jobs" => p.jobs = v.parse().expect("jobs"),
             _ => panic!("unknown option {k}"),
         }
     }
     let inputs = gather_input_paths(std::slice::from_ref(folder));
     let start = std::time::Instant::now();
-    let (reg, groups) = with_jobs(0, || {
+    let (reg, groups) = with_jobs(p.jobs, || {
         let reg = register(&inputs, &p, &NoObserver).expect("registration");
         let groups = layout_groups(&reg, &p);
         (reg, groups)
@@ -87,7 +90,8 @@ fn main() {
             "groups": groups,
             "edges": edges,
             "candidates": candidates,
-            "refined": reg.refined
+            "refined": reg.refined,
+            "pairs": [reg.pairs.all, reg.pairs.selected, reg.pairs.between_groups]
         })
     );
 }

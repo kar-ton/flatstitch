@@ -215,6 +215,7 @@ fn options(m: &ArgMatches) -> StitchOptions {
         auto_orient: !m.get_flag("no-auto-orient"),
         jobs: m.get_one::<usize>("jobs").copied().unwrap_or(0),
         max_memory_mb: m.get_one::<u64>("max-memory").copied(),
+        pair_selection: d.pair_selection,
         overwrite: m.get_flag("overwrite"),
     }
 }
@@ -300,6 +301,7 @@ fn step_label(s: Step) -> String {
     match s {
         Step::Decode => t!("cli.timings.step.decode"),
         Step::Features => t!("cli.timings.step.features"),
+        Step::PairSelection => t!("cli.timings.step.pair_selection"),
         Step::Matching => t!("cli.timings.step.matching"),
         Step::MatchPair => t!("cli.timings.step.match_pair"),
         Step::Ransac => t!("cli.timings.step.ransac"),
