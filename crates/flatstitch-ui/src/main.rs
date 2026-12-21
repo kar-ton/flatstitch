@@ -5,6 +5,8 @@
 // W-2: no console window behind the GUI on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod start;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
@@ -568,24 +570,56 @@ fn main() -> std::process::ExitCode {
     flatstitch_app::init_language(&cfg);
     let initial = flatstitch_app::paths_from_args(args);
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(t!("gui.window_title"))
-            .with_app_id("flatstitch")
-            .with_inner_size([1080.0, 820.0])
-            .with_min_inner_size([720.0, 560.0])
-            .with_drag_and_drop(true),
-        ..Default::default()
-    };
-    match eframe::run_native(
-        "flatstitch",
-        options,
-        Box::new(move |cc| Ok(Box::new(FlatstitchUi::new(cc, cfg, initial)))),
-    ) {
+    let opened = start::first_that_runs(&RENDERERS, |renderer, started| {
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_title(t!("gui.window_title"))
+                .with_app_id("flatstitch")
+                .with_inner_size([1080.0, 820.0])
+                .with_min_inner_size([720.0, 560.0])
+                .with_drag_and_drop(true),
+            renderer,
+            ..Default::default()
+        };
+        let (cfg, initial) = (cfg.clone(), initial.clone());
+        eframe::run_native(
+            "flatstitch",
+            options,
+            Box::new(move |cc| {
+                started.set(true);
+                Ok(Box::new(FlatstitchUi::new(cc, cfg, initial)))
+            }),
+        )
+        .map_err(|e| e.to_string())
+    });
+    match opened {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("flatstitch-ui: {e}");
+        Err(start::Failed(errors)) => {
+            let details = errors.join("\n");
+            eprintln!("flatstitch-ui: {details}");
+            show_start_error(&details);
             std::process::ExitCode::from(1)
         }
     }
 }
+
+/// Direct3D 12 first on Windows: it runs on WARP, the software adapter,
+/// where there is no graphics driver and OpenGL stops at 1.1.
+#[cfg(windows)]
+const RENDERERS: [eframe::Renderer; 2] = [eframe::Renderer::Wgpu, eframe::Renderer::Glow];
+#[cfg(not(windows))]
+const RENDERERS: [eframe::Renderer; 1] = [eframe::Renderer::Glow];
+
+/// Windows has no console behind the GUI, so stderr alone is never seen.
+#[cfg(windows)]
+fn show_start_error(details: &str) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(t!("gui.start_failed_title"))
+        .set_description(t!("gui.start_failed_body", details = details))
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
+#[cfg(not(windows))]
+fn show_start_error(_details: &str) {}

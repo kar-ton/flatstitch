@@ -40,6 +40,8 @@
   "features.warning.no_sift": "SIFT недоступний у цій збірці OpenCV, використовую ORB",
   "features.error.unknown_detector": "Невідомий детектор ознак: {method}",
   "gui.window_title": "flatstitch — зшивання сканів",
+  "gui.start_failed_title": "Не вдалося запустити flatstitch",
+  "gui.start_failed_body": "Не вдалося відкрити вікно flatstitch.\n\n{details}\n\nМоже допомогти оновлення драйвера відеокарти. Зшити скани можна й програмою для командного рядка flatstitch.exe.",
   "gui.toolbar.add_files": "Додати файли...",
   "gui.toolbar.add_folder": "Додати теку...",
   "gui.toolbar.clear_list": "Очистити список",

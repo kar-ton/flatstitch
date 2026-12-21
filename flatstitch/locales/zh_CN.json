@@ -40,6 +40,8 @@
   "features.warning.no_sift": "此 OpenCV 版本不支持 SIFT，改用 ORB",
   "features.error.unknown_detector": "未知的特征检测器：{method}",
   "gui.window_title": "flatstitch — 扫描件拼接",
+  "gui.start_failed_title": "无法启动 flatstitch",
+  "gui.start_failed_body": "无法打开 flatstitch 窗口。\n\n{details}\n\n更新显卡驱动程序可能会有帮助。也可以使用命令行程序 flatstitch.exe 拼接扫描件。",
   "gui.toolbar.add_files": "添加文件...",
   "gui.toolbar.add_folder": "添加文件夹...",
   "gui.toolbar.clear_list": "清空列表",

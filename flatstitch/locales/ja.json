@@ -40,6 +40,8 @@
   "features.warning.no_sift": "このOpenCVビルドではSIFTを利用できないため、代わりにORBを使用します",
   "features.error.unknown_detector": "不明な特徴検出器です: {method}",
   "gui.window_title": "flatstitch — スキャン結合",
+  "gui.start_failed_title": "flatstitch を起動できませんでした",
+  "gui.start_failed_body": "flatstitch のウィンドウを開けませんでした。\n\n{details}\n\nグラフィックドライバーを更新すると解決する場合があります。コマンドライン版の flatstitch.exe でもスキャンを結合できます。",
   "gui.toolbar.add_files": "ファイルを追加...",
   "gui.toolbar.add_folder": "フォルダーを追加...",
   "gui.toolbar.clear_list": "リストをクリア",

@@ -18,6 +18,13 @@ flatstitch-i18n = { path = "../flatstitch-i18n" }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
 rfd = "0.18"
 
+# Windows draws through Direct3D 12 first: it works without a graphics
+# driver too (WARP, the software adapter), where only OpenGL 1.1 is
+# available and glow cannot start. glow stays as the second choice.
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
+
 [build-dependencies]
 embed-resource = "3"
 

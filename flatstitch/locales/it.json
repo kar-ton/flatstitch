@@ -40,6 +40,8 @@
   "features.warning.no_sift": "SIFT non è disponibile in questa build di OpenCV, verrà usato ORB",
   "features.error.unknown_detector": "Rilevatore di caratteristiche sconosciuto: {method}",
   "gui.window_title": "flatstitch — unisci scansioni",
+  "gui.start_failed_title": "Impossibile avviare flatstitch",
+  "gui.start_failed_body": "Impossibile aprire la finestra di flatstitch.\n\n{details}\n\nAggiornare il driver grafico può aiutare. Le scansioni si possono unire anche con il programma da riga di comando flatstitch.exe.",
   "gui.toolbar.add_files": "Aggiungi file...",
   "gui.toolbar.add_folder": "Aggiungi cartella...",
   "gui.toolbar.clear_list": "Svuota elenco",
