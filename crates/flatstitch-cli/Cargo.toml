@@ -19,6 +19,9 @@ glob = "0.3"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
+[dev-dependencies]
+tiff = { version = "0.11", default-features = false, features = ["lzw", "deflate"] }
+
 [build-dependencies]
 embed-resource = "3"
 
