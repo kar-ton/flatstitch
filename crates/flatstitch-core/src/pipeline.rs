@@ -243,6 +243,8 @@ pub fn part_path(output: &Path, n: usize) -> PathBuf {
 pub struct TileInfo {
     pub size: Size,
     pub depth: Depth,
+    /// RGB or RGBA rather than grey (К-2).
+    pub color: bool,
 }
 
 /// Result of the registration stage: tile metadata and every accepted
@@ -283,6 +285,7 @@ fn detect_all(
             let info = TileInfo {
                 size: image::size_of(&img),
                 depth: Depth::of(&img),
+                color: image::is_color(&img),
             };
             let f = timings::time(Step::Features, || {
                 let gray = image::to_gray_u8(&img)?;
@@ -467,7 +470,15 @@ pub fn render_group(
 ) -> Result<()> {
     let size = g.layout.size;
     let transparent = p.background == Background::Transparent;
-    let depth = reg.tiles[g.members[0]].depth;
+    // К-2: one format for the whole group, decided before blending: the
+    // deepest samples, and colour if any tile has it.
+    let tiles = || g.members.iter().map(|&i| &reg.tiles[i]);
+    let depth = if tiles().any(|t| t.depth == Depth::U16) {
+        Depth::U16
+    } else {
+        Depth::U8
+    };
+    let color = tiles().any(|t| t.color);
     // Under transparency uncovered pixels are still white beneath alpha 0,
     // so viewers that ignore alpha show what v1.0 did.
     let fill = if p.background == Background::Black {
@@ -479,9 +490,9 @@ pub fn render_group(
     let mut comp: Option<StreamingCompositor> = None;
     for (k, &idx) in g.members.iter().enumerate() {
         check(obs)?;
-        let img = image::drop_alpha(timings::time(Step::Decode, || {
-            image::load_image(&inputs[idx])
-        })?)?;
+        let img = timings::time(Step::Decode, || {
+            image::conform(image::load_image(&inputs[idx])?, depth, color)
+        })?;
         let c = match comp.as_mut() {
             Some(c) => c,
             None => {

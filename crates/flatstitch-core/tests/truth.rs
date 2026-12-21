@@ -297,7 +297,6 @@ fn stitch_dir(dir: &Path, out: &Path) {
 /// К-2 (П-4): a grey, 16-bit or RGBA tile among 8-bit RGB ones, first
 /// or second, gives the same picture as all-RGB input.
 #[test]
-#[ignore = "К-2"]
 fn k2_mixed_formats() {
     let Some(fx) = fixtures() else { return };
     let src: Vec<Mat> = sorted_files(&fx.join("grid4_rgb8"), "png")
