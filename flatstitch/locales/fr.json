@@ -73,6 +73,8 @@
   "features.warning.no_sift": "SIFT n'est pas disponible dans cette version d'OpenCV, utilisation d'ORB à la place",
   "features.error.unknown_detector": "Détecteur de caractéristiques inconnu : {method}",
   "gui.window_title": "flatstitch — assembler des numérisations",
+  "gui.start_failed_title": "Impossible de démarrer flatstitch",
+  "gui.start_failed_body": "Impossible d’ouvrir la fenêtre de flatstitch.\n\n{details}\n\nMettre à jour le pilote graphique peut aider. Les numérisations peuvent aussi être assemblées avec le programme en ligne de commande flatstitch.exe.",
   "gui.toolbar.add_files": "Ajouter des fichiers...",
   "gui.toolbar.add_folder": "Ajouter un dossier...",
   "gui.toolbar.clear_list": "Vider la liste",

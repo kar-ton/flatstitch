@@ -73,6 +73,8 @@
   "features.warning.no_sift": "SIFT is unavailable in this OpenCV build, using ORB instead",
   "features.error.unknown_detector": "Unknown feature detector: {method}",
   "gui.window_title": "flatstitch — stitch scans",
+  "gui.start_failed_title": "flatstitch could not start",
+  "gui.start_failed_body": "Could not open the flatstitch window.\n\n{details}\n\nUpdating the graphics driver may help. Scans can still be stitched with the command-line program flatstitch.exe.",
   "gui.toolbar.add_files": "Add files...",
   "gui.toolbar.add_folder": "Add folder...",
   "gui.toolbar.clear_list": "Clear list",
