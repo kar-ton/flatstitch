@@ -5,6 +5,7 @@
 //! one at a time, while compositing. Peak memory is the canvas plus one
 //! tile, independent of the tile count (TZ F-8).
 
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -23,6 +24,7 @@ use crate::orient::snap_output_orientation;
 use crate::register::{register_all_pairs, PairParams};
 use crate::tiff_out::{save_tiff, Compression};
 use crate::timings::{self, Step};
+use crate::verify::{self, Thumb, Verdict};
 
 /// What uncovered canvas areas become.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -76,6 +78,9 @@ pub struct StitchOptions {
     pub auto_orient: bool,
     /// Worker threads; 0 means all cores.
     pub jobs: usize,
+    /// Replace an existing output file (К-5). An input scan is never
+    /// replaced, with or without it.
+    pub overwrite: bool,
 }
 
 impl Default for StitchOptions {
@@ -95,7 +100,76 @@ impl Default for StitchOptions {
             interpolation: Interpolation::Cubic,
             auto_orient: true,
             jobs: 0,
+            overwrite: false,
         }
+    }
+}
+
+/// Accepted values of the numeric options (Я-3). Anything outside,
+/// including NaN and infinities, is refused before any work starts.
+pub mod limits {
+    use std::ops::RangeInclusive;
+
+    pub const MATCH_RATIO: RangeInclusive<f64> = 0.01..=1.0;
+    pub const REPROJ_THRESH: RangeInclusive<f64> = 0.01..=1000.0;
+    /// A rigid transform needs two points.
+    pub const MIN_INLIERS: RangeInclusive<usize> = 2..=1_000_000;
+    pub const MAX_FEATURES: RangeInclusive<usize> = 1..=10_000_000;
+    /// Values below 1 would enlarge the scans for detection.
+    pub const DOWNSCALE: RangeInclusive<f64> = 1.0..=64.0;
+    pub const SHARPEN_POWER: RangeInclusive<f64> = 0.0..=100.0;
+    /// 0 means all cores.
+    pub const JOBS: RangeInclusive<usize> = 0..=1024;
+}
+
+fn in_range<T: PartialOrd + std::fmt::Display>(
+    name: &'static str,
+    v: T,
+    r: &RangeInclusive<T>,
+) -> Result<()> {
+    if r.contains(&v) {
+        Ok(())
+    } else {
+        Err(StitchError::InvalidOption {
+            name,
+            value: v.to_string(),
+            min: r.start().to_string(),
+            max: r.end().to_string(),
+        })
+    }
+}
+
+impl StitchOptions {
+    /// Checks every numeric option against [`limits`] (Я-3).
+    pub fn validate(&self) -> Result<()> {
+        in_range("match-ratio", self.match_ratio, &limits::MATCH_RATIO)?;
+        in_range("reproj-thresh", self.reproj_thresh, &limits::REPROJ_THRESH)?;
+        in_range("min-inliers", self.min_inliers, &limits::MIN_INLIERS)?;
+        in_range("max-features", self.max_features, &limits::MAX_FEATURES)?;
+        in_range("downscale", self.downscale, &limits::DOWNSCALE)?;
+        in_range("sharpen-power", self.sharpen_power, &limits::SHARPEN_POWER)?;
+        in_range("jobs", self.jobs, &limits::JOBS)
+    }
+}
+
+/// Whether `dest` may be written (К-5): never over one of `inputs`, and
+/// over any other existing file only with `overwrite`.
+pub fn check_destination(dest: &Path, inputs: &[PathBuf], overwrite: bool) -> Result<()> {
+    if std::fs::symlink_metadata(dest).is_err() {
+        return Ok(());
+    }
+    if let Ok(d) = std::fs::canonicalize(dest) {
+        if inputs
+            .iter()
+            .any(|i| std::fs::canonicalize(i).is_ok_and(|c| c == d))
+        {
+            return Err(StitchError::OutputIsInput(dest.to_path_buf()));
+        }
+    }
+    if overwrite {
+        Ok(())
+    } else {
+        Err(StitchError::OutputExists(dest.to_path_buf()))
     }
 }
 
@@ -170,6 +244,8 @@ pub fn part_path(output: &Path, n: usize) -> PathBuf {
 pub struct TileInfo {
     pub size: Size,
     pub depth: Depth,
+    /// RGB or RGBA rather than grey (К-2).
+    pub color: bool,
 }
 
 /// Result of the registration stage: tile metadata and every accepted
@@ -178,7 +254,23 @@ pub struct TileInfo {
 pub struct Registration {
     pub tiles: Vec<TileInfo>,
     pub feature_counts: Vec<usize>,
+    /// Links confirmed by the pixel check (К-1); the only ones used.
     pub edges: Vec<Edge>,
+    /// Links over a blank or tiny overlap: neither confirmed nor refuted,
+    /// so not used, and reported to the user.
+    pub unreliable: Vec<Edge>,
+    /// Pixel check of every link found from features, sorted by `(i, j)`.
+    pub checks: Vec<LinkCheck>,
+}
+
+/// One link found from features and what the pixel check said of it.
+#[derive(Clone, Debug)]
+pub struct LinkCheck {
+    pub i: usize,
+    pub j: usize,
+    pub num_inliers: usize,
+    pub model: crate::Rigid,
+    pub check: verify::Check,
 }
 
 /// Layout of one connected group of tiles.
@@ -197,12 +289,12 @@ fn detect_all(
     paths: &[PathBuf],
     p: &StitchOptions,
     obs: &dyn Observer,
-) -> Result<(Vec<Features>, Vec<TileInfo>)> {
+) -> Result<(Vec<Features>, Vec<TileInfo>, Vec<Thumb>)> {
     // Sequential on purpose: SIFT's scale pyramid is many times the size
     // of the tile, so detecting tiles concurrently would multiply peak
     // memory (TZ N-2). OpenCV parallelises SIFT internally anyway.
     let done = std::sync::atomic::AtomicUsize::new(0);
-    let results: Vec<(Features, TileInfo)> = paths
+    let results: Vec<(Features, TileInfo, Thumb)> = paths
         .iter()
         .map(|path| {
             check(obs)?;
@@ -210,19 +302,22 @@ fn detect_all(
             let info = TileInfo {
                 size: image::size_of(&img),
                 depth: Depth::of(&img),
+                color: image::is_color(&img),
             };
-            let f = timings::time(Step::Features, || {
+            let (f, thumb) = timings::time(Step::Features, || {
                 let gray = image::to_gray_u8(&img)?;
                 drop(img);
+                // К-1: a 1/8 copy for the pixel check, whatever --downscale.
+                let thumb = Thumb::new(&gray)?;
                 let gray = image::downscale(&gray, p.downscale)?;
-                detect(&gray, p.detector, p.max_features)
+                Ok::<_, StitchError>((detect(&gray, p.detector, p.max_features)?, thumb))
             })?;
             let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             obs.progress(Stage::Features, k, paths.len());
-            Ok((f, info))
+            Ok((f, info, thumb))
         })
         .collect::<Result<_>>()?;
-    for (i, (f, _)) in results.iter().enumerate() {
+    for (i, (f, _, _)) in results.iter().enumerate() {
         let name = paths[i]
             .file_name()
             .map(|s| s.to_string_lossy())
@@ -237,7 +332,13 @@ fn detect_all(
             )
         );
     }
-    Ok(results.into_iter().unzip())
+    let mut out = (Vec::new(), Vec::new(), Vec::new());
+    for (f, info, thumb) in results {
+        out.0.push(f);
+        out.1.push(info);
+        out.2.push(thumb);
+    }
+    Ok(out)
 }
 
 /// Run `f` on a thread pool sized by `jobs` (0 = all cores). The
@@ -258,12 +359,13 @@ pub fn with_jobs<R: Send>(jobs: usize, f: impl FnOnce() -> R + Send) -> R {
 
 /// Stage 1: features of every tile and all-pairs registration.
 pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Registration> {
+    p.validate()?;
     if inputs.len() < 2 {
         return Err(StitchError::NeedTwoImages);
     }
     let n = inputs.len();
     info!("{}", t!("pipeline.log.loading_features", n = n));
-    let (feats, tiles) = detect_all(inputs, p, obs)?;
+    let (feats, tiles, thumbs) = detect_all(inputs, p, obs)?;
     let feature_counts = feats.iter().map(|f| f.points.len()).collect();
 
     info!(
@@ -295,6 +397,65 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
             )
         );
     }
+    let checked = timings::time(Step::Verify, || verify::check_edges(&thumbs, edges));
+    drop(thumbs);
+    let name = |k: usize| {
+        inputs[k]
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let (mut edges, mut unreliable, mut checks) = (Vec::new(), Vec::new(), Vec::new());
+    // Logged here, on the caller's thread, so the GUI sees the warnings.
+    for (e, c) in checked {
+        let ncc = format!("{:.2}", c.ncc);
+        match c.verdict {
+            Verdict::Confirmed => {
+                info!(
+                    "{}",
+                    t!(
+                        "registration.log.link_confirmed",
+                        i = e.i,
+                        j = e.j,
+                        ncc = ncc
+                    )
+                );
+            }
+            Verdict::Rejected => {
+                info!(
+                    "{}",
+                    t!(
+                        "registration.log.link_rejected",
+                        i = e.i,
+                        j = e.j,
+                        ncc = ncc
+                    )
+                );
+            }
+            Verdict::Unreliable => {
+                warn!(
+                    "{}",
+                    t!(
+                        "pipeline.warning.unreliable_link",
+                        a = name(e.i),
+                        b = name(e.j)
+                    )
+                );
+            }
+        }
+        checks.push(LinkCheck {
+            i: e.i,
+            j: e.j,
+            num_inliers: e.num_inliers,
+            model: e.model,
+            check: c,
+        });
+        match c.verdict {
+            Verdict::Confirmed => edges.push(e),
+            Verdict::Unreliable => unreliable.push(e),
+            Verdict::Rejected => {}
+        }
+    }
     if edges.is_empty() {
         return Err(StitchError::NoMatches);
     }
@@ -302,6 +463,8 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         tiles,
         feature_counts,
         edges,
+        unreliable,
+        checks,
     })
 }
 
@@ -393,7 +556,15 @@ pub fn render_group(
 ) -> Result<()> {
     let size = g.layout.size;
     let transparent = p.background == Background::Transparent;
-    let depth = reg.tiles[g.members[0]].depth;
+    // К-2: one format for the whole group, decided before blending: the
+    // deepest samples, and colour if any tile has it.
+    let tiles = || g.members.iter().map(|&i| &reg.tiles[i]);
+    let depth = if tiles().any(|t| t.depth == Depth::U16) {
+        Depth::U16
+    } else {
+        Depth::U8
+    };
+    let color = tiles().any(|t| t.color);
     // Under transparency uncovered pixels are still white beneath alpha 0,
     // so viewers that ignore alpha show what v1.0 did.
     let fill = if p.background == Background::Black {
@@ -405,9 +576,9 @@ pub fn render_group(
     let mut comp: Option<StreamingCompositor> = None;
     for (k, &idx) in g.members.iter().enumerate() {
         check(obs)?;
-        let img = image::drop_alpha(timings::time(Step::Decode, || {
-            image::load_image(&inputs[idx])
-        })?)?;
+        let img = timings::time(Step::Decode, || {
+            image::conform(image::load_image(&inputs[idx])?, depth, color)
+        })?;
         let c = match comp.as_mut() {
             Some(c) => c,
             None => {
@@ -464,6 +635,7 @@ pub fn render_group(
         0,
         1,
     );
+    check_destination(dest, inputs, p.overwrite)?;
     if timings::time(Step::Save, || save_tiff(dest, &img, p.compression))? {
         info!("{}", t!("io.log.bigtiff"));
     }
@@ -489,10 +661,19 @@ pub fn stitch(
     p: &StitchOptions,
     obs: &dyn Observer,
 ) -> Result<Vec<PathBuf>> {
+    p.validate()?;
+    // Refuse a forbidden name before the slow part, and every part file
+    // before the first is written.
+    check_destination(output, inputs, p.overwrite)?;
     with_jobs(p.jobs, || {
         let reg = register(inputs, p, obs)?;
         let groups = timings::time(Step::Layout, || layout_groups(&reg, p));
         let ng = groups.len();
+        if ng > 1 {
+            for gi in 0..ng {
+                check_destination(&part_path(output, gi + 1), inputs, p.overwrite)?;
+            }
+        }
         let mut written = Vec::with_capacity(ng);
         for (gi, g) in groups.iter().enumerate() {
             obs.progress(
@@ -518,6 +699,63 @@ pub fn stitch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn destination_rules() {
+        let d = std::env::temp_dir().join(format!("fs-dest-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let scan = d.join("scan.png");
+        let old = d.join("old.tiff");
+        std::fs::write(&scan, b"x").unwrap();
+        std::fs::write(&old, b"x").unwrap();
+        let inputs = vec![scan.clone()];
+        let other_spelling = d.join(".").join("scan.png");
+        assert!(check_destination(&d.join("new.tiff"), &inputs, false).is_ok());
+        assert!(matches!(
+            check_destination(&old, &inputs, false),
+            Err(StitchError::OutputExists(_))
+        ));
+        assert!(check_destination(&old, &inputs, true).is_ok());
+        for overwrite in [false, true] {
+            assert!(matches!(
+                check_destination(&other_spelling, &inputs, overwrite),
+                Err(StitchError::OutputIsInput(_))
+            ));
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn option_limits() {
+        assert!(StitchOptions::default().validate().is_ok());
+        for bad in [
+            StitchOptions {
+                downscale: f64::NAN,
+                ..Default::default()
+            },
+            StitchOptions {
+                downscale: 0.0,
+                ..Default::default()
+            },
+            StitchOptions {
+                match_ratio: f64::INFINITY,
+                ..Default::default()
+            },
+            StitchOptions {
+                min_inliers: 0,
+                ..Default::default()
+            },
+            StitchOptions {
+                sharpen_power: -1.0,
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                bad.validate(),
+                Err(StitchError::InvalidOption { .. })
+            ));
+        }
+    }
 
     #[test]
     fn part_names() {

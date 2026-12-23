@@ -1,13 +1,16 @@
 //! `flatstitch` command line (port of `flatstitch/cli.py`, TZ C-1 ... C-5).
 
+use std::fmt::Display;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use clap::builder::PossibleValuesParser;
-use clap::{value_parser, Arg, ArgAction, ArgMatches, Command};
+use clap::{Arg, ArgAction, ArgMatches, Command};
 use flatstitch_core::inputs::gather_input_paths;
-use flatstitch_core::pipeline::default_output_path;
+use flatstitch_core::pipeline::{default_output_path, limits};
 use flatstitch_core::timings::{self, Step};
 use flatstitch_core::{stitch, Observer, StitchOptions};
 use flatstitch_i18n::{t, SUPPORTED_LANGUAGES};
@@ -37,33 +40,39 @@ fn build_command() -> Command {
         )
         .arg(
             opt("match-ratio", t!("cli.help.match_ratio"))
-                .value_parser(value_parser!(f64))
+                .value_parser(ranged(limits::MATCH_RATIO))
+                .allow_negative_numbers(true)
                 .default_value("0.75"),
         )
         .arg(
             opt("reproj-thresh", t!("cli.help.reproj_thresh"))
-                .value_parser(value_parser!(f64))
+                .value_parser(ranged(limits::REPROJ_THRESH))
+                .allow_negative_numbers(true)
                 .default_value("3.0"),
         )
         .arg(
             opt("min-inliers", t!("cli.help.min_inliers"))
-                .value_parser(value_parser!(usize))
+                .value_parser(ranged(limits::MIN_INLIERS))
+                .allow_negative_numbers(true)
                 .default_value("12"),
         )
         .arg(
             opt("max-features", t!("cli.help.max_features"))
-                .value_parser(value_parser!(usize))
+                .value_parser(ranged(limits::MAX_FEATURES))
+                .allow_negative_numbers(true)
                 .default_value("8000"),
         )
         .arg(
             opt("downscale", t!("cli.help.downscale"))
-                .value_parser(value_parser!(f64))
+                .value_parser(ranged(limits::DOWNSCALE))
+                .allow_negative_numbers(true)
                 .default_value("1.0"),
         )
         .arg(opt("no-bundle-adjust", t!("cli.help.no_bundle_adjust")).action(ArgAction::SetTrue))
         .arg(
             opt("sharpen-power", t!("cli.help.sharpen_power"))
-                .value_parser(value_parser!(f64))
+                .value_parser(ranged(limits::SHARPEN_POWER))
+                .allow_negative_numbers(true)
                 .default_value("6.0"),
         )
         .arg(
@@ -84,11 +93,16 @@ fn build_command() -> Command {
         .arg(opt("no-auto-orient", t!("cli.help.no_auto_orient")).action(ArgAction::SetTrue))
         .arg(
             opt("ref-index", t!("cli.help.ref_index"))
-                .value_parser(value_parser!(usize))
+                .value_parser(clap::value_parser!(usize))
                 .default_value("0"),
         )
-        .arg(opt("jobs", t!("cli.help.jobs")).value_parser(value_parser!(usize)))
+        .arg(
+            opt("jobs", t!("cli.help.jobs"))
+                .value_parser(ranged(limits::JOBS))
+                .allow_negative_numbers(true),
+        )
         .arg(opt("timings", t!("cli.help.timings")).action(ArgAction::SetTrue))
+        .arg(opt("overwrite", t!("cli.help.overwrite")).action(ArgAction::SetTrue))
         .arg(opt("lang", t!("cli.help.lang")).value_parser(PossibleValuesParser::new(langs)))
         .arg(
             Arg::new("verbose")
@@ -97,6 +111,26 @@ fn build_command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help(t!("cli.help.verbose")),
         )
+}
+
+/// A number within `range` (Я-3); NaN and infinities never are.
+fn ranged<T>(range: RangeInclusive<T>) -> impl Fn(&str) -> Result<T, String> + Clone + Send + Sync
+where
+    T: FromStr + PartialOrd + Display + Clone + Send + Sync + 'static,
+{
+    move |s: &str| {
+        s.trim()
+            .parse::<T>()
+            .ok()
+            .filter(|v| range.contains(v))
+            .ok_or_else(|| {
+                t!(
+                    "cli.error.out_of_range",
+                    min = range.start(),
+                    max = range.end()
+                )
+            })
+    }
 }
 
 /// `--lang` must be known before the (localised) help is built, so scan
@@ -136,6 +170,7 @@ fn options(m: &ArgMatches) -> StitchOptions {
         interpolation: s("interpolation").parse().unwrap_or_default(),
         auto_orient: !m.get_flag("no-auto-orient"),
         jobs: m.get_one::<usize>("jobs").copied().unwrap_or(0),
+        overwrite: m.get_flag("overwrite"),
     }
 }
 
@@ -223,6 +258,7 @@ fn step_label(s: Step) -> String {
         Step::Matching => t!("cli.timings.step.matching"),
         Step::MatchPair => t!("cli.timings.step.match_pair"),
         Step::Ransac => t!("cli.timings.step.ransac"),
+        Step::Verify => t!("cli.timings.step.verify"),
         Step::Layout => t!("cli.timings.step.layout"),
         Step::Composite => t!("cli.timings.step.composite"),
         Step::Finalize => t!("cli.timings.step.finalize"),

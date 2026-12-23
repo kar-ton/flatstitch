@@ -110,6 +110,55 @@ pub fn drop_alpha(img: Mat) -> Result<Mat> {
     Ok(out)
 }
 
+/// Whether a loaded tile has colour (RGB or RGBA); grey with or without
+/// alpha has not.
+pub fn is_color(img: &Mat) -> bool {
+    img.channels() >= 3
+}
+
+/// К-2: bring a loaded tile to the common format of its group: RGB when
+/// `color`, else grey, without alpha, at `depth`. 8 bit becomes 16 bit by
+/// multiplying by 257, so 255 maps to 65535.
+pub fn conform(img: Mat, depth: Depth, color: bool) -> Result<Mat> {
+    let img = match img.channels() {
+        4 => drop_alpha(img)?,
+        2 => {
+            let mut g = Mat::default();
+            core::extract_channel(&img, &mut g, 0)?;
+            g
+        }
+        _ => img,
+    };
+    let code = match (img.channels(), color) {
+        (1, true) => Some(imgproc::COLOR_GRAY2RGB),
+        (3, false) => Some(imgproc::COLOR_RGB2GRAY),
+        _ => None,
+    };
+    let img = match code {
+        Some(code) => {
+            let mut out = Mat::default();
+            imgproc::cvt_color(
+                &img,
+                &mut out,
+                code,
+                0,
+                core::AlgorithmHint::ALGO_HINT_DEFAULT,
+            )?;
+            out
+        }
+        None => img,
+    };
+    let scale = match (Depth::of(&img), depth) {
+        (Depth::U8, Depth::U16) => 257.0,
+        (Depth::U16, Depth::U8) => 1.0 / 257.0,
+        _ => return Ok(img),
+    };
+    let mut out = Mat::default();
+    let target = if depth == Depth::U16 { CV_16U } else { CV_8U };
+    img.convert_to(&mut out, target, scale, 0.0)?;
+    Ok(out)
+}
+
 /// 8-bit single-channel copy for feature detection. 16-bit values are
 /// divided by 256 with truncation, exactly as the Python version does.
 pub fn to_gray_u8(img: &Mat) -> Result<Mat> {
@@ -161,4 +210,46 @@ pub fn downscale(gray: &Mat, factor: f64) -> Result<Mat> {
         imgproc::INTER_AREA,
     )?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opencv::core::{Scalar, CV_16UC1, CV_8UC1, CV_8UC2, CV_8UC4};
+
+    fn px8(m: &Mat) -> Vec<u8> {
+        m.data_bytes().unwrap().to_vec()
+    }
+
+    fn px16(m: &Mat) -> Vec<u16> {
+        m.data_bytes()
+            .unwrap()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_ne_bytes(*b))
+            .collect()
+    }
+
+    #[test]
+    fn conform_to_group_format() {
+        let gray8 = Mat::new_rows_cols_with_default(1, 2, CV_8UC1, Scalar::all(255.0)).unwrap();
+        let rgb16 = conform(gray8.try_clone().unwrap(), Depth::U16, true).unwrap();
+        assert_eq!((rgb16.channels(), Depth::of(&rgb16)), (3, Depth::U16));
+        assert_eq!(px16(&rgb16), [65535; 6]);
+
+        let rgba8 = Mat::new_rows_cols_with_default(1, 1, CV_8UC4, Scalar::new(1.0, 2.0, 3.0, 0.0))
+            .unwrap();
+        let rgb8 = conform(rgba8, Depth::U8, true).unwrap();
+        assert_eq!(px8(&rgb8), [1, 2, 3]);
+
+        let ga8 = Mat::new_rows_cols_with_default(1, 1, CV_8UC2, Scalar::new(7.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        let g16 = conform(ga8, Depth::U16, false).unwrap();
+        assert_eq!(px16(&g16), [7 * 257]);
+
+        let g16 = Mat::new_rows_cols_with_default(1, 1, CV_16UC1, Scalar::all(1234.0)).unwrap();
+        let same = conform(g16, Depth::U16, false).unwrap();
+        assert_eq!(px16(&same), [1234]);
+    }
 }

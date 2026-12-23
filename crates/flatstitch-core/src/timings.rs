@@ -19,6 +19,8 @@ pub enum Step {
     MatchPair,
     /// RANSAC of one pair; pairs run in parallel.
     Ransac,
+    /// Pixel check of all links (К-1), wall time.
+    Verify,
     /// Groups, spanning tree, bundle adjustment, orientation, canvas.
     Layout,
     /// Warping and blending one tile into the canvas.
@@ -30,12 +32,13 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 9] = [
+    pub const ALL: [Step; 10] = [
         Step::Decode,
         Step::Features,
         Step::Matching,
         Step::MatchPair,
         Step::Ransac,
+        Step::Verify,
         Step::Layout,
         Step::Composite,
         Step::Finalize,
@@ -50,6 +53,7 @@ impl Step {
             Step::Matching => "matching",
             Step::MatchPair => "match_pair",
             Step::Ransac => "ransac",
+            Step::Verify => "verify",
             Step::Layout => "layout",
             Step::Composite => "composite",
             Step::Finalize => "finalize",

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use flatstitch_core::inputs::is_image_path;
+use flatstitch_core::inputs::{is_image_path, skip_own_output};
 use flatstitch_i18n::t;
 
 #[derive(Clone, Debug, Default)]
@@ -23,13 +23,14 @@ fn normalise(p: &Path) -> PathBuf {
     })
 }
 
-/// Image files directly inside `dir`, sorted by name.
+/// Image files directly inside `dir`, sorted by name, without results
+/// of earlier runs (К-4).
 pub fn images_in_folder(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|p| p.is_file() && is_image_path(p))
+                .filter(|p| p.is_file() && is_image_path(p) && !skip_own_output(p))
                 .collect()
         })
         .unwrap_or_default();
