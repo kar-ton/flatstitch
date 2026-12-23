@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use flatstitch_core::geometry::Point;
 use flatstitch_core::pipeline::{layout_groups, register, Registration};
-use flatstitch_core::{stitch, NoObserver, Rigid, StitchOptions};
+use flatstitch_core::{stitch, Downscale, NoObserver, Rigid, StitchOptions};
 use opencv::core::{Mat, Rect, Scalar, Vector, CV_16U};
 use opencv::prelude::*;
 use opencv::{core, imgcodecs, imgproc};
@@ -106,9 +106,19 @@ fn aligned_error(a: &[Point], b: &[Point]) -> f64 {
 /// input k (None: unknown, e.g. another drawing). Returns
 /// (worst corner error, false links, links, group members).
 fn accuracy(inputs: &[PathBuf], truth: &[Rigid]) -> (f64, usize, usize, Vec<Vec<usize>>) {
-    let p = StitchOptions::default();
-    let reg = register(inputs, &p, &NoObserver).unwrap();
-    let groups = layout_groups(&reg, &p);
+    let (a, _) = accuracy_with(inputs, truth, &StitchOptions::default());
+    a
+}
+
+/// [`accuracy`] with options `p`; also the registration.
+#[allow(clippy::type_complexity)]
+fn accuracy_with(
+    inputs: &[PathBuf],
+    truth: &[Rigid],
+    p: &StitchOptions,
+) -> ((f64, usize, usize, Vec<Vec<usize>>), Registration) {
+    let reg = register(inputs, p, &NoObserver).unwrap();
+    let groups = layout_groups(&reg, p);
     let mut worst = 0.0f64;
     for g in &groups {
         let (mut a, mut b) = (Vec::new(), Vec::new());
@@ -133,7 +143,8 @@ fn accuracy(inputs: &[PathBuf], truth: &[Rigid]) -> (f64, usize, usize, Vec<Vec<
         })
         .count();
     let members = groups.iter().map(|g| g.members.clone()).collect();
-    (worst, false_links, reg.edges.len(), members)
+    let links = reg.edges.len();
+    ((worst, false_links, links, members), reg)
 }
 
 fn check_set(name: &str, ext: &str) {
@@ -160,6 +171,113 @@ fn accuracy_grid4_rgb8() {
 #[test]
 fn accuracy_grid9_gray16() {
     check_set("grid9_gray16", "tif");
+}
+
+/// Ш-1: at 1/8 the weakest overlaps of grid9_gray16 give no link and the
+/// group splits. Searching the tiles left out again at 1/4 must join it.
+#[test]
+fn weak_overlap_searched_again_at_twice_the_resolution() {
+    let Some(fx) = fixtures() else { return };
+    let dir = fx.join("grid9_gray16");
+    let inputs = sorted_files(&dir, "tif");
+    let truth = truth_poses(&dir.join("truth.json"));
+    let p = StitchOptions {
+        downscale: Downscale::Factor(8.0),
+        ..Default::default()
+    };
+    let ((worst, bad, links, groups), reg) = accuracy_with(&inputs, &truth, &p);
+    let refined = &reg.refined;
+    eprintln!("1/8: error {worst:.3} px, links {links}, groups {groups:?}, refined {refined:?}");
+    assert!(!refined.is_empty());
+    assert_eq!(groups.len(), 1, "groups {groups:?}");
+    assert_eq!(bad, 0);
+    // At 1/8 a tile is 95 × 77 px: links found there are good to a few
+    // pixels only (3.5 px before the half-pixel fix Я-2, 2.7 px after).
+    assert!(worst <= 5.0, "error {worst:.3} px");
+}
+
+/// Ш-3: with only 15 strongest features the pair selection misses weak
+/// overlaps of grid9_gray16 and the selected pairs leave several groups.
+/// Matching every pair between groups in full must join them again.
+#[test]
+fn pair_selection_does_not_split_a_group() {
+    let Some(fx) = fixtures() else { return };
+    let dir = fx.join("grid9_gray16");
+    let inputs = sorted_files(&dir, "tif");
+    let truth = truth_poses(&dir.join("truth.json"));
+    let p = StitchOptions {
+        pair_selection: 15,
+        ..Default::default()
+    };
+    let ((worst, bad, links, groups), reg) = accuracy_with(&inputs, &truth, &p);
+    eprintln!(
+        "15 features: pairs {:?}, links {links}, groups {groups:?}, error {worst:.3} px",
+        reg.pairs
+    );
+    assert!(reg.pairs.selected < reg.pairs.all);
+    assert!(reg.pairs.between_groups > 0, "{:?}", reg.pairs);
+    assert_eq!(groups.len(), 1, "groups {groups:?}");
+    assert_eq!(bad, 0);
+    assert!(
+        worst <= MAX_ERROR_PX,
+        "error {worst:.3} px > {MAX_ERROR_PX}"
+    );
+}
+
+/// Я-2: grid4_rgb8 with tile_01 turned by 180° (an exact pixel flip, so
+/// its true pose is known), against the same set unturned. Features found
+/// on a reduced copy must map back to the pixel centres of the full scan;
+/// otherwise the turned tile is shifted (before the fix: 0.55 px at full
+/// size, 1.06 px at 1/4). At 1/4 the 155 × 205 px copy itself limits the
+/// accuracy, so there the turned set is compared with the unturned one.
+#[test]
+fn turned_tile_on_reduced_copies() {
+    let Some(fx) = fixtures() else { return };
+    let src = fx.join("grid4_rgb8");
+    let truth = truth_poses(&src.join("truth.json"));
+    let mut turned_truth = truth.clone();
+    let d = temp_dir("q2");
+    for (k, f) in sorted_files(&src, "png").iter().enumerate() {
+        let img = read(f);
+        let out = d.join(f.file_name().unwrap());
+        if k == 1 {
+            let mut turned = Mat::default();
+            core::rotate(&img, &mut turned, core::ROTATE_180).unwrap();
+            write(&out, &turned);
+            let (w, h) = (img.cols() as f64, img.rows() as f64);
+            let flip = Rigid::from_angle(std::f64::consts::PI, w - 1.0, h - 1.0);
+            turned_truth[k] = flip.then(&truth[k]);
+        } else {
+            write(&out, &img);
+        }
+    }
+    let turned = sorted_files(&d, "png");
+    let plain = sorted_files(&src, "png");
+    let error = |inputs: &[PathBuf], truth: &[Rigid], factor: f64| {
+        let p = StitchOptions {
+            downscale: Downscale::Factor(factor),
+            ..Default::default()
+        };
+        let ((worst, bad, _, groups), _) = accuracy_with(inputs, truth, &p);
+        assert_eq!((bad, groups.len()), (0, 1), "factor {factor}");
+        worst
+    };
+    let mut report = Vec::new();
+    for factor in [1.0, 2.0, 4.0] {
+        report.push((
+            factor,
+            error(&turned, &turned_truth, factor),
+            error(&plain, &truth, factor),
+        ));
+    }
+    std::fs::remove_dir_all(&d).ok();
+    eprintln!("factor, error turned, error unturned (px): {report:?}");
+    for &(factor, turned, plain) in &report {
+        if factor <= 2.0 {
+            assert!(turned <= MAX_ERROR_PX, "factor {factor}: {report:?}");
+        }
+        assert!(turned <= plain + 0.05, "factor {factor}: {report:?}");
+    }
 }
 
 #[test]

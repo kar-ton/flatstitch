@@ -12,7 +12,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use flatstitch_core::inputs::gather_input_paths;
 use flatstitch_core::pipeline::{default_output_path, limits};
 use flatstitch_core::timings::{self, Step};
-use flatstitch_core::{stitch, Observer, StitchOptions};
+use flatstitch_core::{stitch, Downscale, Observer, StitchOptions};
 use flatstitch_i18n::{t, SUPPORTED_LANGUAGES};
 use tracing::{error, info, Level};
 
@@ -20,6 +20,8 @@ use tracing::{error, info, Level};
 const WRITTEN_MARKER: &str = "__FLATSTITCH_WRITTEN__:";
 
 fn build_command() -> Command {
+    // Defaults shown in the help are the pipeline's own.
+    let d = StitchOptions::default();
     let mut langs: Vec<&'static str> = SUPPORTED_LANGUAGES.iter().map(|l| l.0).collect();
     langs.sort_unstable();
     let opt = |name: &'static str, help: String| Arg::new(name).long(name).help(help);
@@ -42,38 +44,38 @@ fn build_command() -> Command {
             opt("match-ratio", t!("cli.help.match_ratio"))
                 .value_parser(ranged(limits::MATCH_RATIO))
                 .allow_negative_numbers(true)
-                .default_value("0.75"),
+                .default_value(d.match_ratio.to_string()),
         )
         .arg(
             opt("reproj-thresh", t!("cli.help.reproj_thresh"))
                 .value_parser(ranged(limits::REPROJ_THRESH))
                 .allow_negative_numbers(true)
-                .default_value("3.0"),
+                .default_value(d.reproj_thresh.to_string()),
         )
         .arg(
             opt("min-inliers", t!("cli.help.min_inliers"))
                 .value_parser(ranged(limits::MIN_INLIERS))
                 .allow_negative_numbers(true)
-                .default_value("12"),
+                .default_value(d.min_inliers.to_string()),
         )
         .arg(
             opt("max-features", t!("cli.help.max_features"))
                 .value_parser(ranged(limits::MAX_FEATURES))
                 .allow_negative_numbers(true)
-                .default_value("8000"),
+                .default_value(d.max_features.to_string()),
         )
         .arg(
             opt("downscale", t!("cli.help.downscale"))
-                .value_parser(ranged(limits::DOWNSCALE))
+                .value_parser(downscale)
                 .allow_negative_numbers(true)
-                .default_value("1.0"),
+                .default_value(d.downscale.to_string()),
         )
         .arg(opt("no-bundle-adjust", t!("cli.help.no_bundle_adjust")).action(ArgAction::SetTrue))
         .arg(
             opt("sharpen-power", t!("cli.help.sharpen_power"))
                 .value_parser(ranged(limits::SHARPEN_POWER))
                 .allow_negative_numbers(true)
-                .default_value("6.0"),
+                .default_value(d.sharpen_power.to_string()),
         )
         .arg(
             opt("interpolation", t!("cli.help.interpolation"))
@@ -99,6 +101,11 @@ fn build_command() -> Command {
         .arg(
             opt("jobs", t!("cli.help.jobs"))
                 .value_parser(ranged(limits::JOBS))
+                .allow_negative_numbers(true),
+        )
+        .arg(
+            opt("max-memory", t!("cli.help.max_memory"))
+                .value_parser(megabytes)
                 .allow_negative_numbers(true),
         )
         .arg(opt("timings", t!("cli.help.timings")).action(ArgAction::SetTrue))
@@ -133,6 +140,42 @@ where
     }
 }
 
+/// `auto` or a factor within [`limits::DOWNSCALE`] (Ш-1, Я-3).
+fn downscale(s: &str) -> Result<Downscale, String> {
+    if s.trim().eq_ignore_ascii_case("auto") {
+        return Ok(Downscale::Auto);
+    }
+    ranged(limits::DOWNSCALE)(s).map(Downscale::Factor)
+}
+
+/// Megabytes within [`limits::MAX_MEMORY_MB`]: a number, optionally
+/// followed by M (megabytes), G or T (Ш-7, Я-3).
+fn megabytes(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    let (num, mul) = match s.char_indices().last() {
+        Some((i, c)) if c.is_ascii_alphabetic() => match c.to_ascii_uppercase() {
+            'M' => (&s[..i], 1),
+            'G' => (&s[..i], 1 << 10),
+            'T' => (&s[..i], 1 << 20),
+            _ => ("", 0),
+        },
+        _ => (s, 1),
+    };
+    let r = limits::MAX_MEMORY_MB;
+    num.trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|v| v.checked_mul(mul))
+        .filter(|v| r.contains(v))
+        .ok_or_else(|| {
+            t!(
+                "cli.error.out_of_range",
+                min = format!("{}M", r.start()),
+                max = format!("{}M", r.end())
+            )
+        })
+}
+
 /// `--lang` must be known before the (localised) help is built, so scan
 /// for it first, tolerating anything else on the command line.
 fn prescan_lang(args: &[String]) -> Option<&str> {
@@ -154,22 +197,25 @@ fn options(m: &ArgMatches) -> StitchOptions {
             .map(String::as_str)
             .unwrap_or_default()
     };
+    let d = StitchOptions::default();
     // Values come from closed value lists, so parsing cannot fail.
     StitchOptions {
         detector: s("detector").parse().unwrap_or_default(),
-        match_ratio: *m.get_one("match-ratio").unwrap_or(&0.75),
-        reproj_thresh: *m.get_one("reproj-thresh").unwrap_or(&3.0),
-        min_inliers: *m.get_one("min-inliers").unwrap_or(&12),
-        max_features: *m.get_one("max-features").unwrap_or(&8000),
-        downscale: *m.get_one("downscale").unwrap_or(&1.0),
+        match_ratio: *m.get_one("match-ratio").unwrap_or(&d.match_ratio),
+        reproj_thresh: *m.get_one("reproj-thresh").unwrap_or(&d.reproj_thresh),
+        min_inliers: *m.get_one("min-inliers").unwrap_or(&d.min_inliers),
+        max_features: *m.get_one("max-features").unwrap_or(&d.max_features),
+        downscale: *m.get_one("downscale").unwrap_or(&d.downscale),
         bundle_adjustment: !m.get_flag("no-bundle-adjust"),
-        sharpen_power: *m.get_one("sharpen-power").unwrap_or(&6.0),
+        sharpen_power: *m.get_one("sharpen-power").unwrap_or(&d.sharpen_power),
         compression: s("compression").parse().unwrap_or_default(),
         ref_index: *m.get_one("ref-index").unwrap_or(&0),
         background: s("background").parse().unwrap_or_default(),
         interpolation: s("interpolation").parse().unwrap_or_default(),
         auto_orient: !m.get_flag("no-auto-orient"),
         jobs: m.get_one::<usize>("jobs").copied().unwrap_or(0),
+        max_memory_mb: m.get_one::<u64>("max-memory").copied(),
+        pair_selection: d.pair_selection,
         overwrite: m.get_flag("overwrite"),
     }
 }
@@ -255,6 +301,7 @@ fn step_label(s: Step) -> String {
     match s {
         Step::Decode => t!("cli.timings.step.decode"),
         Step::Features => t!("cli.timings.step.features"),
+        Step::PairSelection => t!("cli.timings.step.pair_selection"),
         Step::Matching => t!("cli.timings.step.matching"),
         Step::MatchPair => t!("cli.timings.step.match_pair"),
         Step::Ransac => t!("cli.timings.step.ransac"),

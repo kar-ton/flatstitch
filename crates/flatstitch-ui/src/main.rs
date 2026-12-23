@@ -330,7 +330,9 @@ impl FlatstitchUi {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(t!("gui.advanced.downscale_label"));
-                    ui.add(
+                    ui.checkbox(&mut s.downscale_auto, t!("gui.advanced.downscale_auto"));
+                    ui.add_enabled(
+                        !s.downscale_auto,
                         egui::DragValue::new(&mut s.downscale)
                             .range(DOWNSCALE_RANGE)
                             .speed(DOWNSCALE_STEP)

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use flatstitch_i18n::t;
+use opencv::core::Mat;
 use opencv::prelude::*;
 use tracing::{info, warn};
 
@@ -20,8 +21,9 @@ use crate::error::{Result, StitchError};
 use crate::features::{detect, Detector, Features};
 use crate::graph::{connected_components, initial_poses, max_spanning_tree, Edge, Poses};
 use crate::image::{self, Depth};
+use crate::memory;
 use crate::orient::snap_output_orientation;
-use crate::register::{register_all_pairs, PairParams};
+use crate::register::{quick_model, register_pairs, PairParams, QuickParams, Strongest};
 use crate::tiff_out::{save_tiff, Compression};
 use crate::timings::{self, Step};
 use crate::verify::{self, Thumb, Verdict};
@@ -58,7 +60,66 @@ impl FromStr for Background {
     }
 }
 
-/// Parameters, with the v1.1.0 defaults.
+/// Pixels of the working copy features are found on with
+/// [`Downscale::Auto`] (Ш-1), approximately: the factor is rounded to a
+/// whole number, because area interpolation by a fractional factor
+/// shifts features (s12: 1.1 px error at 2.09 against 0.04 px at 2).
+pub const WORK_PIXELS: f64 = 2.0e6;
+
+/// Strongest features per tile matched in the pair selection (Ш-3).
+pub const PAIR_SELECTION_FEATURES: usize = 500;
+/// A pair whose quick model gives a lower NCC is not matched in full.
+const PAIR_SELECTION_NCC: f64 = 0.3;
+
+/// How much a tile is reduced before feature detection (Ш-1).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Downscale {
+    /// Chosen per tile so that its working copy has about
+    /// [`WORK_PIXELS`].
+    #[default]
+    Auto,
+    /// The same factor for every tile; 1 keeps full size.
+    Factor(f64),
+}
+
+impl Downscale {
+    /// Reduction factor for a tile of `size`; 1 or more.
+    pub fn factor_for(self, size: Size) -> f64 {
+        match self {
+            Downscale::Factor(f) => f,
+            Downscale::Auto => (size.w as f64 * size.h as f64 / WORK_PIXELS)
+                .sqrt()
+                .round()
+                .max(1.0),
+        }
+    }
+}
+
+impl FromStr for Downscale {
+    type Err = String;
+    /// `auto` or a number; the number's range is checked by
+    /// [`StitchOptions::validate`].
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("auto") {
+            return Ok(Downscale::Auto);
+        }
+        s.parse::<f64>()
+            .map(Downscale::Factor)
+            .map_err(|_| s.to_string())
+    }
+}
+
+impl std::fmt::Display for Downscale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Downscale::Auto => f.write_str("auto"),
+            Downscale::Factor(v) => write!(f, "{v}"),
+        }
+    }
+}
+
+/// Parameters. Defaults follow TZ 2.1.
 #[derive(Clone, Debug)]
 pub struct StitchOptions {
     pub detector: Detector,
@@ -66,7 +127,7 @@ pub struct StitchOptions {
     pub reproj_thresh: f64,
     pub min_inliers: usize,
     pub max_features: usize,
-    pub downscale: f64,
+    pub downscale: Downscale,
     pub bundle_adjustment: bool,
     pub sharpen_power: f64,
     pub compression: Compression,
@@ -76,8 +137,15 @@ pub struct StitchOptions {
     pub background: Background,
     pub interpolation: Interpolation,
     pub auto_orient: bool,
-    /// Worker threads; 0 means all cores.
+    /// Worker threads; 0 means all cores. Also OpenCV's (Ш-7).
     pub jobs: usize,
+    /// Memory budget in megabytes; `None` means 70 % of the available
+    /// memory (Ш-7).
+    pub max_memory_mb: Option<u64>,
+    /// Strongest features of each tile used to choose the pairs worth
+    /// matching in full (Ш-3); 0 matches every pair. Not a command-line
+    /// option.
+    pub pair_selection: usize,
     /// Replace an existing output file (К-5). An input scan is never
     /// replaced, with or without it.
     pub overwrite: bool,
@@ -90,8 +158,8 @@ impl Default for StitchOptions {
             match_ratio: 0.75,
             reproj_thresh: 3.0,
             min_inliers: 12,
-            max_features: 8000,
-            downscale: 1.0,
+            max_features: 2000,
+            downscale: Downscale::Auto,
             bundle_adjustment: true,
             sharpen_power: 6.0,
             compression: Compression::Lzw,
@@ -100,6 +168,8 @@ impl Default for StitchOptions {
             interpolation: Interpolation::Cubic,
             auto_orient: true,
             jobs: 0,
+            max_memory_mb: None,
+            pair_selection: PAIR_SELECTION_FEATURES,
             overwrite: false,
         }
     }
@@ -120,6 +190,8 @@ pub mod limits {
     pub const SHARPEN_POWER: RangeInclusive<f64> = 0.0..=100.0;
     /// 0 means all cores.
     pub const JOBS: RangeInclusive<usize> = 0..=1024;
+    /// Megabytes; 16 TB at most.
+    pub const MAX_MEMORY_MB: RangeInclusive<u64> = 64..=16 << 20;
 }
 
 fn in_range<T: PartialOrd + std::fmt::Display>(
@@ -146,9 +218,15 @@ impl StitchOptions {
         in_range("reproj-thresh", self.reproj_thresh, &limits::REPROJ_THRESH)?;
         in_range("min-inliers", self.min_inliers, &limits::MIN_INLIERS)?;
         in_range("max-features", self.max_features, &limits::MAX_FEATURES)?;
-        in_range("downscale", self.downscale, &limits::DOWNSCALE)?;
+        if let Downscale::Factor(f) = self.downscale {
+            in_range("downscale", f, &limits::DOWNSCALE)?;
+        }
         in_range("sharpen-power", self.sharpen_power, &limits::SHARPEN_POWER)?;
-        in_range("jobs", self.jobs, &limits::JOBS)
+        in_range("jobs", self.jobs, &limits::JOBS)?;
+        if let Some(mb) = self.max_memory_mb {
+            in_range("max-memory", mb, &limits::MAX_MEMORY_MB)?;
+        }
+        Ok(())
     }
 }
 
@@ -261,6 +339,21 @@ pub struct Registration {
     pub unreliable: Vec<Edge>,
     /// Pixel check of every link found from features, sorted by `(i, j)`.
     pub checks: Vec<LinkCheck>,
+    /// Tiles searched a second time at twice the resolution (Ш-1).
+    pub refined: Vec<usize>,
+    pub pairs: PairCounts,
+}
+
+/// How many pairs were matched in full, and why (Ш-3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PairCounts {
+    /// Every pair of tiles.
+    pub all: usize,
+    /// Chosen by the pair selection.
+    pub selected: usize,
+    /// Pairs between groups, matched because the selected pairs left
+    /// several groups.
+    pub between_groups: usize,
 }
 
 /// One link found from features and what the pixel check said of it.
@@ -285,71 +378,288 @@ pub struct GroupLayout {
     pub layout: Layout,
 }
 
-fn detect_all(
-    paths: &[PathBuf],
-    p: &StitchOptions,
-    obs: &dyn Observer,
-) -> Result<(Vec<Features>, Vec<TileInfo>, Vec<Thumb>)> {
-    // Sequential on purpose: SIFT's scale pyramid is many times the size
-    // of the tile, so detecting tiles concurrently would multiply peak
-    // memory (TZ N-2). OpenCV parallelises SIFT internally anyway.
-    let done = std::sync::atomic::AtomicUsize::new(0);
-    let results: Vec<(Features, TileInfo, Thumb)> = paths
-        .iter()
-        .map(|path| {
-            check(obs)?;
-            let img = timings::time(Step::Decode, || image::load_image(path))?;
-            let info = TileInfo {
-                size: image::size_of(&img),
-                depth: Depth::of(&img),
-                color: image::is_color(&img),
-            };
-            let (f, thumb) = timings::time(Step::Features, || {
-                let gray = image::to_gray_u8(&img)?;
-                drop(img);
-                // К-1: a 1/8 copy for the pixel check, whatever --downscale.
-                let thumb = Thumb::new(&gray)?;
-                let gray = image::downscale(&gray, p.downscale)?;
-                Ok::<_, StitchError>((detect(&gray, p.detector, p.max_features)?, thumb))
-            })?;
-            let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            obs.progress(Stage::Features, k, paths.len());
-            Ok((f, info, thumb))
+/// A decoded tile reduced to what feature detection needs (Ш-7).
+struct Prepared {
+    info: TileInfo,
+    thumb: Thumb,
+    /// Grey working copy, reduced by `factor`.
+    small: Mat,
+    factor: f64,
+}
+
+/// Decode one tile and make its grey copies: the 1/8 one for the pixel
+/// check and the working one, reduced by `factor` or by what
+/// `p.downscale` gives for its size.
+fn prepare(path: &Path, p: &StitchOptions, factor: Option<f64>) -> Result<Prepared> {
+    let img = timings::time(Step::Decode, || image::load_image(path))?;
+    let info = TileInfo {
+        size: image::size_of(&img),
+        depth: Depth::of(&img),
+        color: image::is_color(&img),
+    };
+    let factor = factor.unwrap_or_else(|| p.downscale.factor_for(info.size));
+    timings::time(Step::Features, || {
+        let gray = image::to_gray_u8(&img)?;
+        drop(img);
+        // К-1: a 1/8 copy for the pixel check, whatever --downscale.
+        let thumb = Thumb::new(&gray)?;
+        let small = image::downscale(&gray, factor)?;
+        Ok(Prepared {
+            info,
+            thumb,
+            small,
+            factor,
         })
-        .collect::<Result<_>>()?;
-    for (i, (f, _, _)) in results.iter().enumerate() {
-        let name = paths[i]
-            .file_name()
-            .map(|s| s.to_string_lossy())
-            .unwrap_or_default();
-        info!(
-            "{}",
-            t!(
-                "pipeline.log.feature_count",
-                i = i,
-                name = name,
-                n = f.points.len()
-            )
-        );
+    })
+}
+
+/// Features of a prepared tile, in its working copy's coordinates.
+fn features_of(t: &Prepared, p: &StitchOptions) -> Result<Features> {
+    timings::time(Step::Features, || {
+        let mut f = detect(&t.small, p.detector, p.max_features)?;
+        // The copy's size is rounded, so its true scale is taken from it.
+        f.scale = [
+            t.info.size.w as f64 / f64::from(t.small.cols().max(1)),
+            t.info.size.h as f64 / f64::from(t.small.rows().max(1)),
+        ];
+        Ok(f)
+    })
+}
+
+/// Features, tile metadata, pixel-check copies and reduction factors of
+/// every tile.
+type Detected = (Vec<Features>, Vec<TileInfo>, Vec<Thumb>, Vec<f64>);
+
+/// Ш-7, in two steps. Decoding and reducing, single-threaded inside, run
+/// for as many tiles at once as the memory budget allows. SIFT, whose
+/// pyramid is many times the working copy, then runs one tile at a time
+/// with OpenCV's threads: on s12 several tiles at once saved 0.4 s of
+/// 1.0 s and took 3 GB more.
+fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Detected> {
+    // Needs come from the headers, before anything is decoded. A tile
+    // whose header is not understood counts as the largest known one.
+    let sizes: Vec<Option<Size>> = paths.iter().map(|q| memory::header_size(q)).collect();
+    let need = |f: fn(Size, f64) -> u64| -> Vec<u64> {
+        let known: Vec<Option<u64>> = sizes
+            .iter()
+            .map(|s| s.map(|s| f(s, p.downscale.factor_for(s))))
+            .collect();
+        let largest = known.iter().flatten().copied().max().unwrap_or(0);
+        known.iter().map(|n| n.unwrap_or(largest)).collect()
+    };
+    let decode_needs = need(memory::decode_need);
+    let kept: u64 = need(memory::work_bytes).iter().sum();
+    let sift_needs: Vec<u64> = need(memory::sift_need)
+        .iter()
+        .map(|n| n.saturating_add(kept))
+        .collect();
+    let budget = memory::budget(p.max_memory_mb);
+    let too_much = |k: usize, need: u64| StitchError::NotEnoughMemory {
+        path: paths[k].clone(),
+        need,
+        budget,
+    };
+    if let Err(k) = memory::concurrent_tiles(budget, &sift_needs, 1) {
+        return Err(too_much(k, sift_needs[k]));
     }
-    let mut out = (Vec::new(), Vec::new(), Vec::new());
-    for (f, info, thumb) in results {
+    let at_once = memory::concurrent_tiles(budget, &decode_needs, rayon::current_num_threads())
+        .map_err(|k| too_much(k, decode_needs[k]))?;
+    info!(
+        "{}",
+        t!(
+            "pipeline.log.tiles_at_once",
+            n = at_once,
+            budget = budget / (1 << 20)
+        )
+    );
+
+    let prepared: Vec<Prepared> = {
+        let one = |path: &PathBuf| {
+            check(obs)?;
+            prepare(path, p, None)
+        };
+        if at_once == 1 {
+            paths.iter().map(one).collect::<Result<_>>()?
+        } else {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(at_once)
+                .build()
+                .map_err(|e| StitchError::Io(std::io::Error::other(e)))?;
+            // Several tiles at once, each with OpenCV on one thread, so the
+            // thread count stays within --jobs.
+            let _single = OpenCvThreads::set(1);
+            pool.install(|| {
+                use rayon::prelude::*;
+                paths.par_iter().map(one).collect::<Result<_>>()
+            })?
+        }
+    };
+    let mut out: Detected = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (k, t) in prepared.into_iter().enumerate() {
+        check(obs)?;
+        let f = features_of(&t, p)?;
+        obs.progress(Stage::Features, k + 1, paths.len());
+        log_feature_count(paths, k, &f);
         out.0.push(f);
-        out.1.push(info);
-        out.2.push(thumb);
+        out.1.push(t.info);
+        out.2.push(t.thumb);
+        out.3.push(t.factor);
     }
     Ok(out)
 }
 
-/// Run `f` on a thread pool sized by `jobs` (0 = all cores). The
-/// caller's `tracing` subscriber (possibly thread-local, as in the GUI
-/// job) stays in effect inside the pool - but only on the thread running
-/// `f`: events logged inside parallel iterators would not reach it.
+/// Sets OpenCV's thread count and restores the previous one when dropped.
+/// The setting is process-wide.
+struct OpenCvThreads(Option<i32>);
+
+impl OpenCvThreads {
+    /// `n` threads; 0 means OpenCV's default (all cores).
+    fn set(n: usize) -> OpenCvThreads {
+        let before = opencv::core::get_num_threads().ok();
+        let n = if n == 0 {
+            -1
+        } else {
+            i32::try_from(n).unwrap_or(i32::MAX)
+        };
+        // Failing to set it only costs speed.
+        let _ = opencv::core::set_num_threads(n);
+        OpenCvThreads(before)
+    }
+}
+
+impl Drop for OpenCvThreads {
+    fn drop(&mut self) {
+        if let Some(n) = self.0 {
+            let _ = opencv::core::set_num_threads(n);
+        }
+    }
+}
+
+fn file_name(paths: &[PathBuf], k: usize) -> String {
+    paths[k]
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn log_feature_count(paths: &[PathBuf], i: usize, f: &Features) {
+    info!(
+        "{}",
+        t!(
+            "pipeline.log.feature_count",
+            i = i,
+            name = file_name(paths, i),
+            n = f.points.len()
+        )
+    );
+}
+
+/// The factor for a second search at about twice the resolution (Ш-1),
+/// a whole number like the auto factor, or `None` when the tile was
+/// already searched at full size.
+fn finer(factor: f64) -> Option<f64> {
+    (factor > 1.0).then(|| (factor / 2.0).floor().max(1.0))
+}
+
+/// Tiles worth a second search (Ш-1): every tile without a confirmed
+/// link and, when the links leave several groups, every tile outside the
+/// largest one. Only tiles that were searched on a reduced copy.
+fn tiles_to_refine(n: usize, edges: &[Edge], factors: &[f64]) -> Vec<usize> {
+    let groups = connected_components(n, edges);
+    if groups.len() < 2 {
+        return Vec::new();
+    }
+    let largest = groups
+        .iter()
+        .enumerate()
+        .max_by_key(|(k, g)| (g.len(), std::cmp::Reverse(*k)))
+        .map(|(k, _)| k)
+        .unwrap_or(0);
+    let mut out: Vec<usize> = groups
+        .iter()
+        .enumerate()
+        .filter(|&(k, g)| k != largest || g.len() == 1)
+        .flat_map(|(_, g)| g.iter().copied())
+        .filter(|&t| finer(factors[t]).is_some())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Links the pixel check confirmed.
+fn confirmed_edges(c: &[(Edge, verify::Check)]) -> Vec<Edge> {
+    c.iter()
+        .filter(|(_, k)| k.verdict == Verdict::Confirmed)
+        .map(|(e, _)| e.clone())
+        .collect()
+}
+
+/// Ш-3: the pairs worth matching in full. One tile's strongest features
+/// are matched with all of the other tile's, and the model they agree on
+/// must be confirmed by the pixels with NCC of at least 0.3; trying both
+/// directions keeps more weak overlaps (s30: 84 of 89 true links against
+/// 80) at the same cost. A blank overlap cannot be judged and stays a
+/// candidate, so it is still reported (К-1).
+fn select_pairs(
+    pairs: &[(usize, usize)],
+    feats: &[Features],
+    thumbs: &[Thumb],
+    p: &StitchOptions,
+) -> Vec<(usize, usize)> {
+    use rayon::prelude::*;
+    if p.pair_selection == 0 || p.detector != Detector::Sift {
+        return pairs.to_vec();
+    }
+    let strongest: Vec<Strongest> = feats
+        .par_iter()
+        .map(|f| Strongest::of(f, p.pair_selection))
+        .collect();
+    let q = QuickParams::default();
+    pairs
+        .par_iter()
+        .copied()
+        .filter(|&(i, j)| {
+            let looks_linked = |a: usize, b: usize| {
+                quick_model(&strongest[a], &feats[a], &feats[b], &q).is_some_and(|m| {
+                    let c = verify::check(&thumbs[a], &thumbs[b], &m);
+                    c.verdict == Verdict::Unreliable || c.ncc >= PAIR_SELECTION_NCC
+                })
+            };
+            looks_linked(i, j) || looks_linked(j, i)
+        })
+        .collect()
+}
+
+/// Match `pairs` and check every link found by its pixels (К-1).
+fn match_and_check(
+    pairs: &[(usize, usize)],
+    feats: &[Features],
+    thumbs: &[Thumb],
+    pp: &PairParams,
+    obs: &dyn Observer,
+) -> Result<Vec<(Edge, verify::Check)>> {
+    let edges = timings::time(Step::Matching, || {
+        register_pairs(feats, pairs, pp, &|done, total, _| {
+            obs.progress(Stage::Matching, done, total);
+            !obs.is_cancelled()
+        })
+    })?;
+    Ok(timings::time(Step::Verify, || {
+        verify::check_edges(thumbs, edges)
+    }))
+}
+
+/// Run `f` on a thread pool sized by `jobs` (0 = all cores), with
+/// OpenCV limited to the same number of threads (Ш-7). The caller's
+/// `tracing` subscriber (possibly thread-local, as in the GUI job) stays
+/// in effect inside the pool - but only on the thread running `f`:
+/// events logged inside parallel iterators would not reach it.
 pub fn with_jobs<R: Send>(jobs: usize, f: impl FnOnce() -> R + Send) -> R {
     let mut builder = rayon::ThreadPoolBuilder::new();
     if jobs > 0 {
         builder = builder.num_threads(jobs);
     }
+    let _opencv = OpenCvThreads::set(jobs);
     let dispatch = tracing::dispatcher::get_default(|d| d.clone());
     match builder.build() {
         Ok(pool) => pool.install(|| tracing::dispatcher::with_default(&dispatch, f)),
@@ -365,8 +675,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
     }
     let n = inputs.len();
     info!("{}", t!("pipeline.log.loading_features", n = n));
-    let (feats, tiles, thumbs) = detect_all(inputs, p, obs)?;
-    let feature_counts = feats.iter().map(|f| f.points.len()).collect();
+    let (mut feats, tiles, thumbs, mut factors) = detect_all(inputs, p, obs)?;
 
     info!(
         "{}",
@@ -377,16 +686,109 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         ratio: p.match_ratio,
         reproj_thresh: p.reproj_thresh,
         min_inliers: p.min_inliers,
-        coord_scale: p.downscale,
     };
-    let edges = timings::time(Step::Matching, || {
-        register_all_pairs(&feats, &pp, &|done, total, _| {
-            obs.progress(Stage::Matching, done, total);
-            !obs.is_cancelled()
+    if p.detector == Detector::Sift {
+        let kernel = flatstitch_simd::kernel(128);
+        tracing::debug!("{}", t!("registration.log.kernel", kernel = kernel));
+    }
+    let pairs: Vec<(usize, usize)> = (0..n)
+        .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+        .collect();
+    let selected = timings::time(Step::PairSelection, || {
+        select_pairs(&pairs, &feats, &thumbs, p)
+    });
+    check(obs)?;
+    info!(
+        "{}",
+        t!(
+            "pipeline.log.pairs_selected",
+            n = selected.len(),
+            total = pairs.len()
+        )
+    );
+    let mut checked = match_and_check(&selected, &feats, &thumbs, &pp, obs)?;
+    let mut counts = PairCounts {
+        all: pairs.len(),
+        selected: selected.len(),
+        between_groups: 0,
+    };
+
+    // Ш-3: the selection may miss a weak overlap. If the links leave
+    // several groups, every pair between groups is matched in full.
+    let groups = connected_components(n, &confirmed_edges(&checked));
+    if groups.len() > 1 {
+        let mut group_of = vec![0; n];
+        for (g, members) in groups.iter().enumerate() {
+            for &k in members {
+                group_of[k] = g;
+            }
+        }
+        let tried: std::collections::HashSet<(usize, usize)> = selected.iter().copied().collect();
+        let between: Vec<(usize, usize)> = pairs
+            .iter()
+            .copied()
+            .filter(|&(i, j)| group_of[i] != group_of[j] && !tried.contains(&(i, j)))
+            .collect();
+        if !between.is_empty() {
+            info!(
+                "{}",
+                t!(
+                    "pipeline.log.pairs_between_groups",
+                    groups = groups.len(),
+                    n = between.len()
+                )
+            );
+            counts.between_groups = between.len();
+            checked.extend(match_and_check(&between, &feats, &thumbs, &pp, obs)?);
+            checked.sort_by_key(|(e, _)| (e.i, e.j));
+        }
+    }
+
+    // Ш-1: a tile left out at the working resolution is searched again at
+    // twice the resolution, and its unconfirmed pairs matched again.
+    let confirmed = confirmed_edges;
+    // A finer copy costs about four times the memory: tiles that would
+    // not fit the budget keep their first search.
+    let budget = memory::budget(p.max_memory_mb);
+    let refined: Vec<usize> = tiles_to_refine(n, &confirmed(&checked), &factors)
+        .into_iter()
+        .filter(|&k| {
+            finer(factors[k]).is_some_and(|f| memory::tile_need(tiles[k].size, f) <= budget)
         })
-    })?;
+        .collect();
+    if !refined.is_empty() {
+        let names = refined
+            .iter()
+            .map(|&k| file_name(inputs, k))
+            .collect::<Vec<_>>()
+            .join(", ");
+        info!("{}", t!("pipeline.log.refining", names = names));
+        for &k in &refined {
+            check(obs)?;
+            let factor = finer(factors[k]);
+            let t = prepare(&inputs[k], p, factor)?;
+            let f = features_of(&t, p)?;
+            log_feature_count(inputs, k, &f);
+            feats[k] = f;
+            factors[k] = t.factor;
+        }
+        let linked: std::collections::HashSet<(usize, usize)> =
+            confirmed(&checked).iter().map(|e| (e.i, e.j)).collect();
+        let again: Vec<(usize, usize)> = pairs
+            .iter()
+            .copied()
+            .filter(|&(i, j)| {
+                (refined.contains(&i) || refined.contains(&j)) && !linked.contains(&(i, j))
+            })
+            .collect();
+        checked.retain(|(e, _)| !again.contains(&(e.i, e.j)));
+        checked.extend(match_and_check(&again, &feats, &thumbs, &pp, obs)?);
+        checked.sort_by_key(|(e, _)| (e.i, e.j));
+    }
+    drop(thumbs);
+    let feature_counts = feats.iter().map(|f| f.points.len()).collect();
     // Logged after sorting, so the output does not depend on scheduling.
-    for e in &edges {
+    for (e, _) in &checked {
         info!(
             "{}",
             t!(
@@ -397,14 +799,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
             )
         );
     }
-    let checked = timings::time(Step::Verify, || verify::check_edges(&thumbs, edges));
-    drop(thumbs);
-    let name = |k: usize| {
-        inputs[k]
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
+    let name = |k: usize| file_name(inputs, k);
     let (mut edges, mut unreliable, mut checks) = (Vec::new(), Vec::new(), Vec::new());
     // Logged here, on the caller's thread, so the GUI sees the warnings.
     for (e, c) in checked {
@@ -465,6 +860,8 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         edges,
         unreliable,
         checks,
+        refined,
+        pairs: counts,
     })
 }
 
@@ -701,6 +1098,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn auto_factor() {
+        let f = |w, h| Downscale::Auto.factor_for(Size { w, h });
+        assert_eq!(f(2480, 3508), 2.0); // A4, 300 dpi
+        assert_eq!(f(4960, 7016), 4.0); // A4, 600 dpi
+        assert_eq!(f(1240, 1754), 1.0); // 2.2 Mp
+        assert_eq!(f(100, 100), 1.0);
+        assert_eq!(
+            Downscale::Factor(2.5).factor_for(Size { w: 10, h: 10 }),
+            2.5
+        );
+        assert_eq!(finer(4.0), Some(2.0));
+        assert_eq!(finer(3.0), Some(1.0));
+        assert_eq!(finer(2.5), Some(1.0));
+        assert_eq!(finer(1.0), None);
+        assert_eq!("AUTO".parse::<Downscale>(), Ok(Downscale::Auto));
+        assert_eq!("2".parse::<Downscale>(), Ok(Downscale::Factor(2.0)));
+        assert!("x".parse::<Downscale>().is_err());
+    }
+
+    /// Ш-1: tiles outside the largest group, and lone tiles, are searched
+    /// again; tiles already at full size are not.
+    #[test]
+    fn which_tiles_are_refined() {
+        let edge = |i, j| Edge {
+            i,
+            j,
+            model: crate::Rigid::identity(),
+            num_inliers: 20,
+            src_pts: Vec::new(),
+            dst_pts: Vec::new(),
+        };
+        let f = [2.0; 6];
+        assert!(tiles_to_refine(3, &[edge(0, 1), edge(1, 2)], &f[..3]).is_empty());
+        // {0,1,2} {3,4} {5}
+        let e = [edge(0, 1), edge(1, 2), edge(3, 4)];
+        assert_eq!(tiles_to_refine(6, &e, &f), vec![3, 4, 5]);
+        assert_eq!(
+            tiles_to_refine(6, &e, &[2.0, 2.0, 2.0, 1.0, 2.0, 1.0]),
+            vec![4]
+        );
+        // Two lone tiles: both.
+        assert_eq!(tiles_to_refine(2, &[], &[4.0, 4.0]), vec![0, 1]);
+    }
+
+    #[test]
     fn destination_rules() {
         let d = std::env::temp_dir().join(format!("fs-dest-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -730,11 +1172,11 @@ mod tests {
         assert!(StitchOptions::default().validate().is_ok());
         for bad in [
             StitchOptions {
-                downscale: f64::NAN,
+                downscale: Downscale::Factor(f64::NAN),
                 ..Default::default()
             },
             StitchOptions {
-                downscale: 0.0,
+                downscale: Downscale::Factor(0.0),
                 ..Default::default()
             },
             StitchOptions {

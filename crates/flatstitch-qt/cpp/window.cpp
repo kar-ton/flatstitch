@@ -159,7 +159,7 @@ class Window : public QMainWindow {
   QLabel* dropHint = nullptr;
   QComboBox *detector = nullptr, *background = nullptr, *compression = nullptr,
             *interp = nullptr;
-  QCheckBox *bundle = nullptr, *orient = nullptr;
+  QCheckBox *bundle = nullptr, *orient = nullptr, *downscaleAuto = nullptr;
   QDoubleSpinBox *downscale = nullptr, *sharpen = nullptr;
   QSpinBox *inliers = nullptr, *jobs = nullptr;
   QToolButton* advToggle = nullptr;
@@ -188,6 +188,7 @@ class Window : public QMainWindow {
     s.background = background->currentIndex();
     s.bundle = bundle->isChecked();
     s.orient = orient->isChecked();
+    s.downscale_auto = downscaleAuto->isChecked();
     s.downscale = downscale->value();
     s.min_inliers = inliers->value();
     s.sharpen = sharpen->value();
@@ -319,6 +320,18 @@ class Window : public QMainWindow {
       return w;
     };
     downscale = dspin(1.0, 16.0, 0.5, st.downscale);
+    downscale->setEnabled(!st.downscale_auto);
+    downscaleAuto = new QCheckBox(T("gui.advanced.downscale_auto"));
+    downscaleAuto->setChecked(st.downscale_auto);
+    QObject::connect(downscaleAuto, &QCheckBox::toggled, this, [this](bool on) {
+      downscale->setEnabled(!on);
+      pushSettings();
+    });
+    auto* downscaleCell = new QWidget;
+    auto* dl = new QHBoxLayout(downscaleCell);
+    dl->setContentsMargins(0, 0, 0, 0);
+    dl->addWidget(downscaleAuto);
+    dl->addWidget(downscale);
     inliers = ispin(4, 200, st.min_inliers);
     sharpen = dspin(1.0, 20.0, 1.0, st.sharpen);
     compression = combo(2, st.compression);
@@ -326,7 +339,7 @@ class Window : public QMainWindow {
     jobs = ispin(1, 64, st.jobs);
     jobs->setToolTip(QStringLiteral("1 … %1").arg(cpu_count()));
     const std::pair<const char*, QWidget*> cells[] = {
-        {"gui.advanced.downscale_label", downscale},
+        {"gui.advanced.downscale_label", downscaleCell},
         {"gui.advanced.min_inliers_label", inliers},
         {"gui.advanced.sharpen_label", sharpen},
         {"gui.advanced.compression_label", compression},
