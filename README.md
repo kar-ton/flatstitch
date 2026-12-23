@@ -78,6 +78,7 @@ flatstitch a.png b.png c.png -o map.tiff
 | `--interpolation cubic\|linear\|lanczos4\|nearest` | cubic (default) avoids halos around text |
 | `--compression lzw\|zlib\|none` | TIFF compression |
 | `--jobs N` | worker threads (default: all cores) |
+| `--timings` | print time and calls per processing stage after the run |
 | `--lang`, `-v` | interface language; verbose log |
 
 Full list: `flatstitch --help` (on Linux also `man flatstitch`).

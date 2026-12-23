@@ -22,6 +22,7 @@ use crate::image::{self, Depth};
 use crate::orient::snap_output_orientation;
 use crate::register::{register_all_pairs, PairParams};
 use crate::tiff_out::{save_tiff, Compression};
+use crate::timings::{self, Step};
 
 /// What uncovered canvas areas become.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -205,15 +206,17 @@ fn detect_all(
         .iter()
         .map(|path| {
             check(obs)?;
-            let img = image::load_image(path)?;
+            let img = timings::time(Step::Decode, || image::load_image(path))?;
             let info = TileInfo {
                 size: image::size_of(&img),
                 depth: Depth::of(&img),
             };
-            let gray = image::to_gray_u8(&img)?;
-            drop(img);
-            let gray = image::downscale(&gray, p.downscale)?;
-            let f = detect(&gray, p.detector, p.max_features)?;
+            let f = timings::time(Step::Features, || {
+                let gray = image::to_gray_u8(&img)?;
+                drop(img);
+                let gray = image::downscale(&gray, p.downscale)?;
+                detect(&gray, p.detector, p.max_features)
+            })?;
             let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             obs.progress(Stage::Features, k, paths.len());
             Ok((f, info))
@@ -274,9 +277,11 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         min_inliers: p.min_inliers,
         coord_scale: p.downscale,
     };
-    let edges = register_all_pairs(&feats, &pp, &|done, total, _| {
-        obs.progress(Stage::Matching, done, total);
-        !obs.is_cancelled()
+    let edges = timings::time(Step::Matching, || {
+        register_all_pairs(&feats, &pp, &|done, total, _| {
+            obs.progress(Stage::Matching, done, total);
+            !obs.is_cancelled()
+        })
     })?;
     // Logged after sorting, so the output does not depend on scheduling.
     for e in &edges {
@@ -400,7 +405,9 @@ pub fn render_group(
     let mut comp: Option<StreamingCompositor> = None;
     for (k, &idx) in g.members.iter().enumerate() {
         check(obs)?;
-        let img = image::drop_alpha(image::load_image(&inputs[idx])?)?;
+        let img = image::drop_alpha(timings::time(Step::Decode, || {
+            image::load_image(&inputs[idx])
+        })?)?;
         let c = match comp.as_mut() {
             Some(c) => c,
             None => {
@@ -421,7 +428,7 @@ pub fn render_group(
                 )?)
             }
         };
-        c.add_tile(&img, &g.layout.affine[&idx])?;
+        timings::time(Step::Composite, || c.add_tile(&img, &g.layout.affine[&idx]))?;
         obs.progress(
             Stage::Compositing {
                 group: gi,
@@ -432,7 +439,9 @@ pub fn render_group(
         );
     }
     let Some(comp) = comp else { return Ok(()) };
-    let (img, gaps) = finalize(comp.finish(), depth, transparent)?;
+    let (img, gaps) = timings::time(Step::Finalize, || {
+        finalize(comp.finish(), depth, transparent)
+    })?;
     let total = (img.size.w * img.size.h).max(1);
     let frac = gaps as f64 / total as f64;
     if frac > 0.003 && !transparent {
@@ -455,7 +464,7 @@ pub fn render_group(
         0,
         1,
     );
-    if save_tiff(dest, &img, p.compression)? {
+    if timings::time(Step::Save, || save_tiff(dest, &img, p.compression))? {
         info!("{}", t!("io.log.bigtiff"));
     }
     drop(img);
@@ -482,7 +491,7 @@ pub fn stitch(
 ) -> Result<Vec<PathBuf>> {
     with_jobs(p.jobs, || {
         let reg = register(inputs, p, obs)?;
-        let groups = layout_groups(&reg, p);
+        let groups = timings::time(Step::Layout, || layout_groups(&reg, p));
         let ng = groups.len();
         let mut written = Vec::with_capacity(ng);
         for (gi, g) in groups.iter().enumerate() {

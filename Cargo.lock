@@ -1215,6 +1215,7 @@ dependencies = [
  "flatstitch-core",
  "flatstitch-i18n",
  "glob",
+ "tiff",
  "tracing",
  "tracing-subscriber",
 ]

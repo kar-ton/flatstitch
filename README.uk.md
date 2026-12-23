@@ -79,6 +79,7 @@ flatstitch a.png b.png c.png -o карта.tiff
 | `--interpolation cubic\|linear\|lanczos4\|nearest` | cubic (за замовч.) без ореолів навколо тексту |
 | `--compression lzw\|zlib\|none` | стиснення TIFF |
 | `--jobs N` | робочі потоки (за замовч. усі ядра) |
+| `--timings` | після роботи вивести час і кількість викликів кожної стадії |
 | `--lang`, `-v` | мова інтерфейсу; докладний журнал |
 
 Повний список: `flatstitch --help` (на Linux також `man flatstitch`).
