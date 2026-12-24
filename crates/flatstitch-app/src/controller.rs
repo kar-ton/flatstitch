@@ -206,12 +206,15 @@ impl Controller {
         }
     }
 
-    /// Window closing: stop the job and keep the settings.
+    /// Window closing: keep the settings and stop the job, also one that
+    /// was cancelled a moment ago.
     pub fn shutdown(&mut self) {
-        if let Some(j) = &self.job {
-            j.cancel();
-        }
         self.save_settings();
+        self.loader.stop();
+        match self.job.take() {
+            Some(j) => j.stop(),
+            None => flatstitch_core::wait_for_abandoned(|| false),
+        }
     }
 
     /// Everything that happened since the last call.

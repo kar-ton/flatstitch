@@ -2,9 +2,8 @@
 
 ## 2.0.0 (unreleased; 2.0.0-alpha.1 on branch `rust-port`)
 
-Rewritten in Rust. The stitching method, options, output and settings
-file are the same as in 1.1.0; every change is checked automatically
-against 1.1.0's results on a set of test scans.
+Rewritten in Rust. The options and the settings file are the same as in
+1.1.0; the picture and the file differ as described here.
 
 - **Windows:** `.msi` installer and portable `.zip`; long and non-Latin
   paths supported.
@@ -23,6 +22,16 @@ against 1.1.0's results on a set of test scans.
   3.25 s.
 - **`--jobs`** now sets worker threads (pair matching, blending, TIFF
   compression) instead of processes.
+
+- **Seams:** a scan's weight now falls with the distance to its edge, also
+  when it is not tilted. White scanner margins no longer show as a strip
+  in the middle of the result.
+- **Smaller files:** `--compression` is `zlib` (Deflate) by default, 12–17 %
+  smaller than LZW; `--compression lzw` gives the old format.
+- **Print scale:** resolution (dpi) and colour profile of the scans are kept
+  in the result; scans that differ in them give a warning.
+- **Safe writing:** the result appears under its name only when complete, so
+  a failure or a cancellation leaves the previous file as it was.
 
 ## 1.1.0
 

@@ -68,7 +68,7 @@ impl Default for Settings {
             downscale: 2.0,
             min_inliers: 12,
             sharpen_power: 6.0,
-            compression: Compression::Lzw,
+            compression: Compression::default(),
             interpolation: Interpolation::Cubic,
             jobs: cpu_count().clamp(*JOBS_RANGE.start(), *JOBS_RANGE.end()),
         }

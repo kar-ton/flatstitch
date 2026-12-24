@@ -480,7 +480,6 @@ fn k2_mixed_formats() {
 /// the seam the brightness must change smoothly: at most 3 levels
 /// between neighbouring columns, 50 px away from the overlap corners.
 #[test]
-#[ignore = "К-3"]
 fn k3_seam_without_tilt_is_smooth() {
     let Some(fx) = fixtures() else { return };
     let base = read(&fx.join("grid4_rgb8/tile_00.png"));

@@ -59,9 +59,12 @@ fn timings_table_lists_every_stage() {
     assert!(calls(&log, "descriptor matching *") >= 1);
     calls(&log, "RANSAC *");
     assert_eq!(calls(&log, "Layout"), 1);
-    calls(&log, "Blending");
-    calls(&log, "Finishing the canvas");
-    assert!(calls(&log, "Compression and writing") >= 1);
+    assert_eq!(
+        calls(&log, "Blending, compression, writing (whole stage)"),
+        1
+    );
+    assert!(calls(&log, "blending *") >= 1);
+    assert!(calls(&log, "band compression *") >= 1);
     assert!(log.lines().any(|l| l.trim_start().starts_with("Total")));
     assert!(!stdout.contains("Time by stage"), "table goes to stderr");
 }

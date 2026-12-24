@@ -7,6 +7,7 @@ use opencv::core::{self, Mat, Vector};
 use opencv::prelude::*;
 use opencv::{imgcodecs, imgproc};
 
+use crate::cv_threads;
 use crate::error::Result;
 use crate::image::{load_image, Depth};
 
@@ -72,6 +73,7 @@ pub fn preview_rgb8(src: &Path, max_w: usize, max_h: usize) -> Result<Rgb8> {
         ((rgb.height as f64 * scale) as usize).max(1),
     );
     let mut out = Mat::default();
+    let _pool = cv_threads::in_use();
     imgproc::resize(
         &m,
         &mut out,
@@ -92,6 +94,7 @@ pub fn encode_png(img: &Rgb8) -> Result<Vec<u8>> {
     let m = Mat::new_rows_cols_with_data(img.height as i32, (img.width * 3) as i32, &img.data)?;
     let m = m.reshape(3, img.height as i32)?;
     let mut bgr = Mat::default();
+    let _pool = cv_threads::in_use();
     imgproc::cvt_color(
         &m,
         &mut bgr,

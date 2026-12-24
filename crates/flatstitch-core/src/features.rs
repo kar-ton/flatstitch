@@ -9,6 +9,7 @@ use opencv::core::{self, DMatch, KeyPoint, Mat, Vector, CV_8U};
 use opencv::features::{BFMatcher, ORB_ScoreType, ORB, SIFT};
 use opencv::prelude::*;
 
+use crate::cv_threads;
 use crate::error::Result;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -136,6 +137,7 @@ pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Fea
     let n = i32::try_from(max_features).unwrap_or(i32::MAX);
     let mut kps = Vector::<KeyPoint>::new();
     let mut desc = Mat::default();
+    let pool = cv_threads::in_use();
     match detector {
         Detector::Sift => {
             let mut d = SIFT::create_with_descriptor_type(n, 3, 0.04, 10.0, 1.6, CV_8U, false)?;
@@ -146,6 +148,7 @@ pub fn detect(gray: &Mat, detector: Detector, max_features: usize) -> Result<Fea
             d.detect_and_compute(gray, &core::no_array(), &mut kps, &mut desc, false)?;
         }
     }
+    drop(pool);
     // SIFT's pyramid starts from a copy enlarged twice by bilinear
     // resizing, which maps enlarged pixel x' to x'/2 − 0.25, while OpenCV
     // returns x'/2: keypoints come out 0.25 px right of and below where
@@ -204,6 +207,7 @@ pub fn match_descriptors(
             let qa = Mat::new_rows_cols_with_data((da.len() / ca) as i32, *ca as i32, da)?;
             let tb = Mat::new_rows_cols_with_data((db.len() / cb) as i32, *cb as i32, db)?;
             let mut knn = Vector::<Vector<DMatch>>::new();
+            let _pool = cv_threads::in_use();
             BFMatcher::new(core::NORM_HAMMING, false)?.knn_train_match(
                 &qa,
                 &tb,

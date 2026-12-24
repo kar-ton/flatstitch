@@ -90,6 +90,37 @@ fn cancel_stops_without_output() {
     assert!(outcome.cancelled);
     assert!(outcome.result.is_err());
     assert!(!out.exists());
+    job.stop();
+}
+
+/// Closing the window in the middle of a run: when `shutdown` returns,
+/// nothing is running and nothing unfinished is left on disk.
+#[test]
+fn closing_the_window_stops_everything() {
+    use flatstitch_app::{Config, Controller};
+    let Some(inputs) = fixture("grid4_rgb8") else {
+        eprintln!("skipped: no fixtures");
+        return;
+    };
+    for delay in [0, 30, 60, 90, 120, 180] {
+        let dir = std::env::temp_dir().join(format!("fs-close-{}-{delay}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for p in &inputs {
+            std::fs::copy(p, dir.join(p.file_name().unwrap())).unwrap();
+        }
+        let mut c = Controller::new(Config::default(), || {});
+        c.add_paths(std::slice::from_ref(&dir));
+        assert!(c.start());
+        std::thread::sleep(Duration::from_millis(delay));
+        c.shutdown();
+        let extra: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| !n.ends_with(".png") && n != "stitched.tiff")
+            .collect();
+        assert!(extra.is_empty(), "after {delay} ms: {extra:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 #[test]

@@ -216,8 +216,7 @@ mod tests {
     #[test]
     fn folders_skip_own_results() {
         use crate::canvas::Size;
-        use crate::compositor::{OutputImage, Pixels};
-        use crate::tiff_out::{save_tiff_as, Compression};
+        use crate::tiff_out::{save_tiff_as, Compression, OutputImage, Pixels};
 
         let dir = std::env::temp_dir().join(format!("fs-inputs-own-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
