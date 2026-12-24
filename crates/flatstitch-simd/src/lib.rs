@@ -4,6 +4,46 @@
 //! chosen at run time, so the package still runs on processors without
 //! it.
 
+/// Have glibc return large freed blocks to the system at once.
+///
+/// By default it raises its limit for that up to 32 MiB as such blocks are
+/// freed, and then keeps them in the heap of the thread that asked, where
+/// the next step cannot use them: on s30 that was 0.15 GB of the peak. A
+/// limit much below 16 MiB costs time, as every new block is cleared by
+/// the system. The setting is for the whole process; does nothing with
+/// other C libraries.
+pub fn return_large_blocks() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_MMAP_THRESHOLD: i32 = -3;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: mallopt(3) takes two integers and locks the allocator;
+        // a refused value changes nothing.
+        ONCE.call_once(|| unsafe {
+            mallopt(M_MMAP_THRESHOLD, 16 << 20);
+        });
+    }
+}
+
+/// Give the smaller freed blocks back too; see [`return_large_blocks`].
+/// Worth calling between stages, not in a loop: the pages have to be
+/// cleared again when reused.
+pub fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: malloc_trim(3) has no preconditions and is thread-safe.
+        unsafe {
+            malloc_trim(0);
+        }
+    }
+}
+
 /// Nearest and second-nearest train descriptor of one query descriptor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knn2 {

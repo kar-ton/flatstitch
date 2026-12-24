@@ -1233,17 +1233,19 @@ name = "flatstitch-core"
 version = "2.0.0-alpha.1"
 dependencies = [
  "dunce",
- "flate2",
  "flatstitch-i18n",
  "flatstitch-simd",
  "glob",
  "imagesize",
+ "libdeflater",
  "nalgebra",
  "opencv",
+ "png",
  "rayon",
  "serde",
  "serde_json",
  "sysinfo",
+ "tempfile",
  "tiff",
  "tracing",
  "weezl",
@@ -2052,6 +2054,24 @@ name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
+name = "libdeflate-sys"
+version = "1.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1be553e65dd566bc924b53a099b6ada959e724965b3599d4414f8e472ef393a0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "libdeflater"
+version = "1.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5820a4ffd7233da18345b0e2e3566baaf126e05ca6a373036dd21299427ef6c9"
+dependencies = [
+ "libdeflate-sys",
+]
 
 [[package]]
 name = "libloading"

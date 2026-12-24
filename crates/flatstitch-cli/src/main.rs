@@ -85,7 +85,7 @@ fn build_command() -> Command {
         .arg(
             opt("compression", t!("cli.help.compression"))
                 .value_parser(["lzw", "zlib", "none"])
-                .default_value("lzw"),
+                .default_value(d.compression.name()),
         )
         .arg(
             opt("background", t!("cli.help.background"))
@@ -308,7 +308,7 @@ fn step_label(s: Step) -> String {
         Step::Verify => t!("cli.timings.step.verify"),
         Step::Layout => t!("cli.timings.step.layout"),
         Step::Composite => t!("cli.timings.step.composite"),
-        Step::Finalize => t!("cli.timings.step.finalize"),
+        Step::Render => t!("cli.timings.step.render"),
         Step::Save => t!("cli.timings.step.save"),
     }
 }

@@ -10,6 +10,7 @@
 pub mod bundle;
 pub mod canvas;
 pub mod compositor;
+mod cv_threads;
 pub mod error;
 pub mod features;
 pub mod geometry;
@@ -17,6 +18,8 @@ pub mod graph;
 pub mod image;
 pub mod inputs;
 pub mod memory;
+pub mod meta;
+pub mod ordered;
 pub mod orient;
 pub mod pipeline;
 pub mod preview;
@@ -30,4 +33,6 @@ pub mod verify;
 pub use error::{Result, StitchError};
 pub use geometry::{Point, Rigid};
 pub use graph::{Edge, Poses};
-pub use pipeline::{stitch, Background, Downscale, NoObserver, Observer, Stage, StitchOptions};
+pub use pipeline::{
+    stitch, wait_for_abandoned, Background, Downscale, NoObserver, Observer, Stage, StitchOptions,
+};

@@ -1,13 +1,16 @@
 //! End to end: features, all-pairs registration, layout per connected
 //! group, streaming composite, TIFF (port of `pipeline.py`).
 //!
-//! Each tile is decoded twice: once for features (then freed) and once,
-//! one at a time, while compositing. Peak memory is the canvas plus one
-//! tile, independent of the tile count (TZ F-8).
+//! Each tile is decoded once and kept for blending while the memory
+//! budget allows; the others are decoded again when their bands come
+//! (Ш-4). The canvas itself is never held in memory: its bands go
+//! straight to the file (Ш-5, Ш-6).
 
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use flatstitch_i18n::t;
 use opencv::core::Mat;
@@ -16,15 +19,18 @@ use tracing::{info, warn};
 
 use crate::bundle::{bundle_adjust, BundleParams};
 use crate::canvas::{compute_canvas, Layout, Size};
-use crate::compositor::{bytes_per_pixel, finalize, Interpolation, StreamingCompositor};
+use crate::compositor::{BlendOptions, Interpolation, Plan, Renderer, Scratch};
+use crate::cv_threads;
 use crate::error::{Result, StitchError};
 use crate::features::{detect, Detector, Features};
 use crate::graph::{connected_components, initial_poses, max_spanning_tree, Edge, Poses};
 use crate::image::{self, Depth};
 use crate::memory;
+use crate::meta::{icc_space, ScanMeta};
+use crate::ordered;
 use crate::orient::snap_output_orientation;
 use crate::register::{quick_model, register_pairs, PairParams, QuickParams, Strongest};
-use crate::tiff_out::{save_tiff, Compression};
+use crate::tiff_out::{writer_on, Compression, Packer, PendingFile, TiffSpec};
 use crate::timings::{self, Step};
 use crate::verify::{self, Thumb, Verdict};
 
@@ -162,7 +168,7 @@ impl Default for StitchOptions {
             downscale: Downscale::Auto,
             bundle_adjustment: true,
             sharpen_power: 6.0,
-            compression: Compression::Lzw,
+            compression: Compression::Zlib,
             ref_index: 0,
             background: Background::Transparent,
             interpolation: Interpolation::Cubic,
@@ -285,6 +291,130 @@ fn check(obs: &dyn Observer) -> Result<()> {
     }
 }
 
+/// How often a waiting thread looks whether the user cancelled (Я-5).
+const POLL: Duration = Duration::from_millis(50);
+
+/// Results of a thread doing steps that cannot be interrupted, such as
+/// OpenCV's SIFT. Waiting ends as soon as the user cancels (Я-5); the
+/// step under way then finishes in the background and is dropped, see
+/// [`wait_for_abandoned`].
+struct Waiting<R> {
+    thread: Option<std::thread::JoinHandle<()>>,
+    results: Option<mpsc::Receiver<R>>,
+}
+
+impl<R> Waiting<R> {
+    fn new(thread: std::thread::JoinHandle<()>, results: mpsc::Receiver<R>) -> Self {
+        Waiting {
+            thread: Some(thread),
+            results: Some(results),
+        }
+    }
+
+    fn next(&mut self, obs: &dyn Observer) -> Result<R> {
+        let stopped = || std::io::Error::other("worker thread stopped");
+        let results = self.results.as_ref().ok_or_else(stopped)?;
+        loop {
+            check(obs)?;
+            match results.recv_timeout(POLL) {
+                Ok(r) => return Ok(r),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if let Some(Err(panic)) = self.thread.take().map(|t| t.join()) {
+                        std::panic::resume_unwind(panic);
+                    }
+                    return Err(stopped().into());
+                }
+            }
+        }
+    }
+}
+
+impl<R> Drop for Waiting<R> {
+    fn drop(&mut self) {
+        // The thread notices this at its next result.
+        self.results = None;
+        if let Some(t) = self.thread.take() {
+            ABANDONED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(t);
+        }
+    }
+}
+
+/// One such step on a thread of its own.
+fn interruptible<R: Send + 'static>(
+    obs: &dyn Observer,
+    f: impl FnOnce() -> Result<R> + Send + 'static,
+) -> Result<R> {
+    check(obs)?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    let thread = std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(f());
+    })?;
+    Waiting::new(thread, rx).next(obs)?
+}
+
+/// Threads that may still be running: ending normally, or finishing a
+/// step after a cancellation.
+static ABANDONED: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Wait until every step abandoned by a cancellation has ended, or until
+/// `give_up` returns true. A program must call this before it exits:
+/// OpenCV crashes when it is unloaded while still computing.
+pub fn wait_for_abandoned(give_up: impl Fn() -> bool) {
+    loop {
+        {
+            let mut left = ABANDONED.lock().unwrap_or_else(PoisonError::into_inner);
+            for t in left.extract_if(.., |t| t.is_finished()) {
+                let _ = t.join();
+            }
+            if left.is_empty() {
+                return;
+            }
+        }
+        if give_up() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Decoded tiles kept from the registration for blending (Ш-4). A tile
+/// is handed out once.
+#[derive(Default)]
+pub struct KeptTiles(Vec<Mutex<Option<Arc<Mat>>>>);
+
+impl KeptTiles {
+    fn new(n: usize) -> KeptTiles {
+        KeptTiles((0..n).map(|_| Mutex::new(None)).collect())
+    }
+
+    fn slot(&self, k: usize) -> Option<std::sync::MutexGuard<'_, Option<Arc<Mat>>>> {
+        Some(
+            self.0
+                .get(k)?
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    fn put(&self, k: usize, img: Arc<Mat>) {
+        if let Some(mut s) = self.slot(k) {
+            *s = Some(img);
+        }
+    }
+
+    fn peek(&self, k: usize) -> Option<Arc<Mat>> {
+        self.slot(k)?.clone()
+    }
+
+    fn take(&self, k: usize) -> Option<Arc<Mat>> {
+        self.slot(k)?.take()
+    }
+}
+
 /// `stitched.tiff` next to the first input, or `stitched_2.tiff`, ... -
 /// never an existing file (TZ F-11).
 pub fn default_output_path(inputs: &[PathBuf]) -> PathBuf {
@@ -331,6 +461,8 @@ pub struct TileInfo {
 #[derive(Clone, Debug)]
 pub struct Registration {
     pub tiles: Vec<TileInfo>,
+    /// Resolution and colour profile of each tile (Я-1).
+    pub meta: Vec<ScanMeta>,
     pub feature_counts: Vec<usize>,
     /// Links confirmed by the pixel check (К-1); the only ones used.
     pub edges: Vec<Edge>,
@@ -381,60 +513,98 @@ pub struct GroupLayout {
 /// A decoded tile reduced to what feature detection needs (Ш-7).
 struct Prepared {
     info: TileInfo,
+    meta: ScanMeta,
     thumb: Thumb,
     /// Grey working copy, reduced by `factor`.
     small: Mat,
     factor: f64,
 }
 
-/// Decode one tile and make its grey copies: the 1/8 one for the pixel
-/// check and the working one, reduced by `factor` or by what
-/// `p.downscale` gives for its size.
-fn prepare(path: &Path, p: &StitchOptions, factor: Option<f64>) -> Result<Prepared> {
-    let img = timings::time(Step::Decode, || image::load_image(path))?;
-    let info = TileInfo {
-        size: image::size_of(&img),
-        depth: Depth::of(&img),
-        color: image::is_color(&img),
-    };
-    let factor = factor.unwrap_or_else(|| p.downscale.factor_for(info.size));
-    timings::time(Step::Features, || {
-        let gray = image::to_gray_u8(&img)?;
-        drop(img);
-        // К-1: a 1/8 copy for the pixel check, whatever --downscale.
-        let thumb = Thumb::new(&gray)?;
-        let small = image::downscale(&gray, factor)?;
-        Ok(Prepared {
-            info,
-            thumb,
-            small,
-            factor,
-        })
+/// Read and decode a tile without its alpha channel.
+fn decode(path: &Path) -> Result<(Mat, bool, ScanMeta)> {
+    timings::time(Step::Decode, || {
+        let (img, meta) = image::load_with_meta(path)?;
+        let color = image::is_color(&img);
+        Ok((image::drop_alpha(img)?, color, meta))
     })
 }
 
-/// Features of a prepared tile, in its working copy's coordinates.
-fn features_of(t: &Prepared, p: &StitchOptions) -> Result<Features> {
+fn working_copy(gray: Mat, factor: f64) -> Result<Mat> {
+    if factor == 1.0 {
+        Ok(gray)
+    } else {
+        image::downscale(&gray, factor)
+    }
+}
+
+/// Decode one tile and make its grey copies: the 1/8 one for the pixel
+/// check and the working one, reduced by `factor` or by what
+/// `downscale` gives for its size. The decoded tile is returned too if
+/// `keep` agrees to its size in bytes.
+fn prepare(
+    path: &Path,
+    downscale: Downscale,
+    keep: impl FnOnce(u64) -> bool,
+) -> Result<(Prepared, Option<Mat>)> {
+    let (img, color, meta) = decode(path)?;
+    let info = TileInfo {
+        size: image::size_of(&img),
+        depth: Depth::of(&img),
+        color,
+    };
+    let factor = downscale.factor_for(info.size);
+    let bytes = (img.total() * img.elem_size()?) as u64;
     timings::time(Step::Features, || {
-        let mut f = detect(&t.small, p.detector, p.max_features)?;
+        let gray = image::to_gray_u8(&img)?;
+        // A scan small enough to be searched at full size decodes in a
+        // fraction of the time its search takes: not worth the memory.
+        let kept = (factor > 1.0 && keep(bytes)).then_some(img);
+        // К-1: a 1/8 copy for the pixel check, whatever --downscale.
+        let thumb = Thumb::new(&gray)?;
+        let small = working_copy(gray, factor)?;
+        let p = Prepared {
+            info,
+            meta,
+            thumb,
+            small,
+            factor,
+        };
+        Ok((p, kept))
+    })
+}
+
+/// Features on a grey working copy of a tile of `size`.
+fn features_of(small: &Mat, size: Size, detector: Detector, max: usize) -> Result<Features> {
+    timings::time(Step::Features, || {
+        let mut f = detect(small, detector, max)?;
         // The copy's size is rounded, so its true scale is taken from it.
         f.scale = [
-            t.info.size.w as f64 / f64::from(t.small.cols().max(1)),
-            t.info.size.h as f64 / f64::from(t.small.rows().max(1)),
+            size.w as f64 / f64::from(small.cols().max(1)),
+            size.h as f64 / f64::from(small.rows().max(1)),
         ];
         Ok(f)
     })
 }
 
-/// Features, tile metadata, pixel-check copies and reduction factors of
-/// every tile.
-type Detected = (Vec<Features>, Vec<TileInfo>, Vec<Thumb>, Vec<f64>);
+/// Everything the detection stage finds out about the tiles.
+#[derive(Default)]
+struct Detected {
+    features: Vec<Features>,
+    tiles: Vec<TileInfo>,
+    meta: Vec<ScanMeta>,
+    /// Pixel-check copies.
+    thumbs: Vec<Thumb>,
+    /// Reduction of each tile's working copy.
+    factors: Vec<f64>,
+    kept: KeptTiles,
+}
 
 /// Ш-7, in two steps. Decoding and reducing, single-threaded inside, run
 /// for as many tiles at once as the memory budget allows. SIFT, whose
 /// pyramid is many times the working copy, then runs one tile at a time
 /// with OpenCV's threads: on s12 several tiles at once saved 0.4 s of
-/// 1.0 s and took 3 GB more.
+/// 1.0 s and took 3 GB more. What the budget leaves after both holds
+/// decoded tiles for blending (Ш-4).
 fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Detected> {
     // Needs come from the headers, before anything is decoded. A tile
     // whose header is not understood counts as the largest known one.
@@ -448,10 +618,10 @@ fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Resul
         known.iter().map(|n| n.unwrap_or(largest)).collect()
     };
     let decode_needs = need(memory::decode_need);
-    let kept: u64 = need(memory::work_bytes).iter().sum();
+    let copies: u64 = need(memory::work_bytes).iter().sum();
     let sift_needs: Vec<u64> = need(memory::sift_need)
         .iter()
-        .map(|n| n.saturating_add(kept))
+        .map(|n| n.saturating_add(copies))
         .collect();
     let budget = memory::budget(p.max_memory_mb);
     let too_much = |k: usize, need: u64| StitchError::NotEnoughMemory {
@@ -472,14 +642,36 @@ fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Resul
             budget = budget / (1 << 20)
         )
     );
+    let largest = |v: &[u64]| v.iter().copied().max().unwrap_or(0);
+    let busy = largest(&sift_needs).max(largest(&decode_needs).saturating_mul(at_once as u64));
+    let to_keep = budget.saturating_sub(busy);
+    let kept_bytes = Arc::new(Mutex::new(0u64));
 
+    let mut out = Detected {
+        kept: KeptTiles::new(paths.len()),
+        ..Detected::default()
+    };
     let prepared: Vec<Prepared> = {
-        let one = |path: &PathBuf| {
-            check(obs)?;
-            prepare(path, p, None)
+        let one = |(k, path): (usize, &PathBuf)| {
+            let (path, downscale) = (path.clone(), p.downscale);
+            let kept_bytes = Arc::clone(&kept_bytes);
+            let (t, img) = interruptible(obs, move || {
+                prepare(&path, downscale, |bytes| {
+                    let mut total = kept_bytes.lock().unwrap_or_else(PoisonError::into_inner);
+                    let fits = total.saturating_add(bytes) <= to_keep;
+                    if fits {
+                        *total += bytes;
+                    }
+                    fits
+                })
+            })?;
+            if let Some(img) = img {
+                out.kept.put(k, Arc::new(img));
+            }
+            Ok(t)
         };
         if at_once == 1 {
-            paths.iter().map(one).collect::<Result<_>>()?
+            paths.iter().enumerate().map(one).collect::<Result<_>>()?
         } else {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(at_once)
@@ -487,52 +679,46 @@ fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Resul
                 .map_err(|e| StitchError::Io(std::io::Error::other(e)))?;
             // Several tiles at once, each with OpenCV on one thread, so the
             // thread count stays within --jobs.
-            let _single = OpenCvThreads::set(1);
+            cv_threads::set(1);
             pool.install(|| {
                 use rayon::prelude::*;
-                paths.par_iter().map(one).collect::<Result<_>>()
+                paths.par_iter().enumerate().map(one).collect::<Result<_>>()
             })?
         }
     };
-    let mut out: Detected = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (k, t) in prepared.into_iter().enumerate() {
-        check(obs)?;
-        let f = features_of(&t, p)?;
+    // Decoding is over; its buffers are not needed for the pyramids.
+    flatstitch_simd::release_free_memory();
+    cv_threads::set(rayon::current_num_threads());
+    // One thread for all tiles: with a new one for each, glibc spread the
+    // pyramids over several heaps and s30 took 0.2 GB more.
+    let (detector, max) = (p.detector, p.max_features);
+    let (jobs, results) = (mpsc::channel(), mpsc::channel());
+    for t in prepared {
+        // The receiver is still here.
+        let _ = jobs.0.send((t.small, t.info.size));
+        out.tiles.push(t.info);
+        out.meta.push(t.meta);
+        out.thumbs.push(t.thumb);
+        out.factors.push(t.factor);
+    }
+    drop(jobs.0);
+    let (jobs, send) = (jobs.1, results.0);
+    let thread = std::thread::Builder::new().spawn(move || {
+        for (small, size) in jobs {
+            // Nobody listens any more after a cancellation.
+            if send.send(features_of(&small, size, detector, max)).is_err() {
+                return;
+            }
+        }
+    })?;
+    let mut waiting = Waiting::new(thread, results.1);
+    for k in 0..paths.len() {
+        let f = waiting.next(obs)??;
         obs.progress(Stage::Features, k + 1, paths.len());
         log_feature_count(paths, k, &f);
-        out.0.push(f);
-        out.1.push(t.info);
-        out.2.push(t.thumb);
-        out.3.push(t.factor);
+        out.features.push(f);
     }
     Ok(out)
-}
-
-/// Sets OpenCV's thread count and restores the previous one when dropped.
-/// The setting is process-wide.
-struct OpenCvThreads(Option<i32>);
-
-impl OpenCvThreads {
-    /// `n` threads; 0 means OpenCV's default (all cores).
-    fn set(n: usize) -> OpenCvThreads {
-        let before = opencv::core::get_num_threads().ok();
-        let n = if n == 0 {
-            -1
-        } else {
-            i32::try_from(n).unwrap_or(i32::MAX)
-        };
-        // Failing to set it only costs speed.
-        let _ = opencv::core::set_num_threads(n);
-        OpenCvThreads(before)
-    }
-}
-
-impl Drop for OpenCvThreads {
-    fn drop(&mut self) {
-        if let Some(n) = self.0 {
-            let _ = opencv::core::set_num_threads(n);
-        }
-    }
 }
 
 fn file_name(paths: &[PathBuf], k: usize) -> String {
@@ -605,6 +791,7 @@ fn select_pairs(
     feats: &[Features],
     thumbs: &[Thumb],
     p: &StitchOptions,
+    obs: &dyn Observer,
 ) -> Vec<(usize, usize)> {
     use rayon::prelude::*;
     if p.pair_selection == 0 || p.detector != Detector::Sift {
@@ -625,7 +812,8 @@ fn select_pairs(
                     c.verdict == Verdict::Unreliable || c.ncc >= PAIR_SELECTION_NCC
                 })
             };
-            looks_linked(i, j) || looks_linked(j, i)
+            // Я-5: the caller checks again and drops the cut list.
+            !obs.is_cancelled() && (looks_linked(i, j) || looks_linked(j, i))
         })
         .collect()
 }
@@ -659,7 +847,9 @@ pub fn with_jobs<R: Send>(jobs: usize, f: impl FnOnce() -> R + Send) -> R {
     if jobs > 0 {
         builder = builder.num_threads(jobs);
     }
-    let _opencv = OpenCvThreads::set(jobs);
+    flatstitch_simd::return_large_blocks();
+    let _restore = cv_threads::Restore::later();
+    cv_threads::set(jobs);
     let dispatch = tracing::dispatcher::get_default(|d| d.clone());
     match builder.build() {
         Ok(pool) => pool.install(|| tracing::dispatcher::with_default(&dispatch, f)),
@@ -669,13 +859,30 @@ pub fn with_jobs<R: Send>(jobs: usize, f: impl FnOnce() -> R + Send) -> R {
 
 /// Stage 1: features of every tile and all-pairs registration.
 pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Registration> {
+    register_keeping(inputs, p, obs).map(|(reg, _)| reg)
+}
+
+/// [`register`], also returning the decoded tiles that fit the memory
+/// budget, for [`render_group_with`].
+pub fn register_keeping(
+    inputs: &[PathBuf],
+    p: &StitchOptions,
+    obs: &dyn Observer,
+) -> Result<(Registration, KeptTiles)> {
     p.validate()?;
     if inputs.len() < 2 {
         return Err(StitchError::NeedTwoImages);
     }
     let n = inputs.len();
     info!("{}", t!("pipeline.log.loading_features", n = n));
-    let (mut feats, tiles, thumbs, mut factors) = detect_all(inputs, p, obs)?;
+    let Detected {
+        features: mut feats,
+        tiles,
+        meta,
+        thumbs,
+        mut factors,
+        kept,
+    } = detect_all(inputs, p, obs)?;
 
     info!(
         "{}",
@@ -695,7 +902,7 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
         .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
         .collect();
     let selected = timings::time(Step::PairSelection, || {
-        select_pairs(&pairs, &feats, &thumbs, p)
+        select_pairs(&pairs, &feats, &thumbs, p, obs)
     });
     check(obs)?;
     info!(
@@ -764,13 +971,23 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
             .join(", ");
         info!("{}", t!("pipeline.log.refining", names = names));
         for &k in &refined {
-            check(obs)?;
-            let factor = finer(factors[k]);
-            let t = prepare(&inputs[k], p, factor)?;
-            let f = features_of(&t, p)?;
+            let factor = finer(factors[k]).unwrap_or(1.0);
+            let (path, img) = (inputs[k].clone(), kept.peek(k));
+            let (detector, max) = (p.detector, p.max_features);
+            let f = interruptible(obs, move || {
+                let (small, size) = {
+                    let img = match img {
+                        Some(img) => img,
+                        None => Arc::new(decode(&path)?.0),
+                    };
+                    let small = working_copy(image::to_gray_u8(&img)?, factor)?;
+                    (small, image::size_of(&img))
+                };
+                features_of(&small, size, detector, max)
+            })?;
             log_feature_count(inputs, k, &f);
             feats[k] = f;
-            factors[k] = t.factor;
+            factors[k] = factor;
         }
         let linked: std::collections::HashSet<(usize, usize)> =
             confirmed(&checked).iter().map(|e| (e.i, e.j)).collect();
@@ -854,15 +1071,17 @@ pub fn register(inputs: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Re
     if edges.is_empty() {
         return Err(StitchError::NoMatches);
     }
-    Ok(Registration {
+    let reg = Registration {
         tiles,
+        meta,
         feature_counts,
         edges,
         unreliable,
         checks,
         refined,
         pairs: counts,
-    })
+    };
+    Ok((reg, kept))
 }
 
 /// Stage 2: connected groups, spanning tree, bundle adjustment,
@@ -941,17 +1160,143 @@ pub fn layout_groups(reg: &Registration, p: &StitchOptions) -> Vec<GroupLayout> 
         .collect()
 }
 
-/// Stage 3: composite one group and write it to `dest`.
+/// Resolution and colour profile of a group's result (Я-1), with a
+/// warning when the scans disagree. Resolutions within 1 % are equal: a
+/// scanner may state 300 dpi in one file and 118 per cm in another.
+fn output_meta(reg: &Registration, g: &GroupLayout, color: bool, names: &[PathBuf]) -> ScanMeta {
+    // The first tile is the one the others are laid out against.
+    let known: Vec<(usize, [f64; 2])> = g
+        .members
+        .iter()
+        .filter_map(|&k| Some((k, reg.meta[k].dpi?)))
+        .collect();
+    let dpi = known.first().map(|&(k, d)| {
+        let close = |a: f64, b: f64| (a - b).abs() <= 0.01 * a.max(b);
+        let other = known
+            .iter()
+            .find(|(_, e)| !close(d[0], e[0]) || !close(d[1], e[1]));
+        if let Some(&(j, e)) = other {
+            let show = |d: [f64; 2]| {
+                if close(d[0], d[1]) {
+                    format!("{:.0}", d[0])
+                } else {
+                    format!("{:.0}x{:.0}", d[0], d[1])
+                }
+            };
+            warn!(
+                "{}",
+                t!(
+                    "pipeline.warning.different_dpi",
+                    a = file_name(names, k),
+                    dpi_a = show(d),
+                    b = file_name(names, j),
+                    dpi_b = show(e)
+                )
+            );
+        }
+        // A tile laid sideways has its axes swapped in the result.
+        let sideways = g
+            .poses
+            .get(&k)
+            .is_some_and(|q| q.theta().sin().abs() > std::f64::consts::FRAC_1_SQRT_2);
+        if sideways {
+            [d[1], d[0]]
+        } else {
+            d
+        }
+    });
+
+    // One profile for all, of the result's colour space, or none.
+    let profile = |k: usize| reg.meta[k].icc.as_deref();
+    let first = profile(g.members[0]);
+    let same = g.members.iter().all(|&k| profile(k) == first);
+    let space: &[u8] = if color { b"RGB " } else { b"GRAY" };
+    let fits = first.is_none_or(|i| icc_space(i) == Some(space));
+    if !same || !fits {
+        warn!("{}", t!("pipeline.warning.icc_dropped"));
+    }
+    let icc = reg.meta[g.members[0]].icc.clone();
+    ScanMeta {
+        dpi,
+        icc: icc.filter(|_| same && fits),
+    }
+}
+
+/// A group's tiles while it is rendered: taken from the registration or
+/// decoded when the first band needs them, freed after the last (Ш-4).
+struct TileSource<'a> {
+    inputs: &'a [PathBuf],
+    reg: &'a Registration,
+    members: &'a [usize],
+    kept: &'a KeptTiles,
+    /// Pixels and the number of bands still to come, per group member.
+    slots: Vec<Mutex<(Option<Arc<Mat>>, usize)>>,
+    obs: &'a dyn Observer,
+}
+
+impl TileSource<'_> {
+    fn get(&self, m: usize) -> Result<Arc<Mat>> {
+        // Other bands wanting the same tile wait here for one decoding.
+        let mut slot = self.slots[m].lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(img) = &slot.0 {
+            return Ok(Arc::clone(img));
+        }
+        let k = self.members[m];
+        let img = match self.kept.take(k) {
+            Some(img) => img,
+            None => {
+                let path = self.inputs[k].clone();
+                let img = interruptible(self.obs, move || Ok(decode(&path)?.0))?;
+                let info = &self.reg.tiles[k];
+                if image::size_of(&img) != info.size || Depth::of(&img) != info.depth {
+                    // Replaced on disk since the registration.
+                    return Err(StitchError::CannotRead(self.inputs[k].clone()));
+                }
+                Arc::new(img)
+            }
+        };
+        slot.0 = Some(Arc::clone(&img));
+        Ok(img)
+    }
+
+    /// A band has finished with its tiles.
+    fn release(&self, tiles: &[usize]) {
+        for &m in tiles {
+            let mut slot = self.slots[m].lock().unwrap_or_else(PoisonError::into_inner);
+            slot.1 = slot.1.saturating_sub(1);
+            if slot.1 == 0 {
+                slot.0 = None;
+            }
+        }
+    }
+}
+
+/// Stage 3: blend one group and write it to `dest`.
 pub fn render_group(
     inputs: &[PathBuf],
     reg: &Registration,
+    g: &GroupLayout,
+    group: (usize, usize),
+    dest: &Path,
+    p: &StitchOptions,
+    obs: &dyn Observer,
+) -> Result<()> {
+    render_group_with(inputs, reg, &KeptTiles::default(), g, group, dest, p, obs)
+}
+
+/// [`render_group`] using the tiles kept by [`register_keeping`].
+#[allow(clippy::too_many_arguments)] // the stages' results and their context
+pub fn render_group_with(
+    inputs: &[PathBuf],
+    reg: &Registration,
+    kept: &KeptTiles,
     g: &GroupLayout,
     (gi, ng): (usize, usize),
     dest: &Path,
     p: &StitchOptions,
     obs: &dyn Observer,
 ) -> Result<()> {
-    let size = g.layout.size;
+    check(obs)?;
     let transparent = p.background == Background::Transparent;
     // К-2: one format for the whole group, decided before blending: the
     // deepest samples, and colour if any tile has it.
@@ -962,90 +1307,133 @@ pub fn render_group(
         Depth::U8
     };
     let color = tiles().any(|t| t.color);
-    // Under transparency uncovered pixels are still white beneath alpha 0,
-    // so viewers that ignore alpha show what v1.0 did.
-    let fill = if p.background == Background::Black {
-        0.0
-    } else {
-        depth.max_value()
+    let options = BlendOptions {
+        colors: if color { 3 } else { 1 },
+        depth,
+        alpha: transparent,
+        power: p.sharpen_power as f32,
+        // Under transparency uncovered pixels are still white beneath
+        // alpha 0, so viewers that ignore alpha show what v1.0 did.
+        black: p.background == Background::Black,
+        interpolation: p.interpolation,
     };
-
-    let mut comp: Option<StreamingCompositor> = None;
-    for (k, &idx) in g.members.iter().enumerate() {
-        check(obs)?;
-        let img = timings::time(Step::Decode, || {
-            image::conform(image::load_image(&inputs[idx])?, depth, color)
-        })?;
-        let c = match comp.as_mut() {
-            Some(c) => c,
-            None => {
-                let ch = img.channels() as usize;
-                let est = (size.w as u64 * size.h as u64 * bytes_per_pixel(ch, transparent) as u64)
-                    as f64
-                    / (1024.0 * 1024.0);
-                info!(
-                    "{}",
-                    t!("pipeline.log.memory_estimate", mb = format!("{est:.0}"))
-                );
-                comp.insert(StreamingCompositor::new(
-                    size,
-                    ch,
-                    p.sharpen_power as f32,
-                    fill,
-                    p.interpolation,
-                )?)
-            }
-        };
-        timings::time(Step::Composite, || c.add_tile(&img, &g.layout.affine[&idx]))?;
-        obs.progress(
-            Stage::Compositing {
-                group: gi,
-                groups: ng,
-            },
-            k + 1,
-            g.members.len(),
-        );
-    }
-    let Some(comp) = comp else { return Ok(()) };
-    let (img, gaps) = timings::time(Step::Finalize, || {
-        finalize(comp.finish(), depth, transparent)
-    })?;
-    let total = (img.size.w * img.size.h).max(1);
-    let frac = gaps as f64 / total as f64;
+    let placed: Vec<(Size, crate::Rigid)> = g
+        .members
+        .iter()
+        .map(|k| (reg.tiles[*k].size, g.layout.affine[k]))
+        .collect();
+    let plan = Plan::new(&placed, g.layout.size);
+    let size = plan.size();
+    let frac = plan.gaps as f64 / (size.w * size.h).max(1) as f64;
     if frac > 0.003 && !transparent {
         warn!(
             "{}",
             t!(
                 "pipeline.warning.gap_pixels",
-                pixels = gaps,
+                pixels = plan.gaps,
                 percent = format!("{:.1}", 100.0 * frac)
             )
         );
     }
+    let meta = output_meta(reg, g, color, inputs);
 
-    check(obs)?;
-    obs.progress(
-        Stage::Saving {
-            group: gi,
-            groups: ng,
-        },
-        0,
-        1,
+    // As many bands at once as threads and memory allow.
+    let band_bytes = plan.band_bytes(&options).max(1);
+    let budget = memory::budget(p.max_memory_mb);
+    let threads = rayon::current_num_threads();
+    let workers = usize::try_from(budget / band_bytes)
+        .unwrap_or(usize::MAX)
+        .clamp(1, threads);
+    info!(
+        "{}",
+        t!(
+            "pipeline.log.memory_estimate",
+            mb = (band_bytes * workers as u64).div_ceil(1 << 20)
+        )
     );
-    check_destination(dest, inputs, p.overwrite)?;
-    if timings::time(Step::Save, || save_tiff(dest, &img, p.compression))? {
+
+    let spec = TiffSpec {
+        size,
+        channels: options.channels(),
+        bits: if depth == Depth::U16 { 16 } else { 8 },
+        has_alpha: transparent,
+        compression: p.compression,
+        dpi: meta.dpi,
+        icc: meta.icc.as_deref(),
+    };
+    let big = spec.needs_big();
+    if big {
         info!("{}", t!("io.log.bigtiff"));
     }
-    drop(img);
+
+    let bands = plan.bands();
+    let needed: Vec<Vec<usize>> = (0..bands).map(|b| plan.tiles_of(b)).collect();
+    let mut uses = vec![0; g.members.len()];
+    for &m in needed.iter().flatten() {
+        uses[m] += 1;
+    }
+    let source = TileSource {
+        inputs,
+        reg,
+        members: &g.members,
+        kept,
+        slots: uses.into_iter().map(|n| Mutex::new((None, n))).collect(),
+        obs,
+    };
+    let renderer = Renderer {
+        plan: &plan,
+        options,
+        tile: &|m| source.get(m),
+    };
+    let strip_bytes = spec.row_bytes() * spec.rows_per_strip();
+    let compositing = Stage::Compositing {
+        group: gi,
+        groups: ng,
+    };
+    let saving = Stage::Saving {
+        group: gi,
+        groups: ng,
+    };
+
+    // Я-4: under a temporary name until complete; dropped on any error.
+    let file = PendingFile::create(dest)?;
+    let mut writer = writer_on(&file, spec, big)?;
+    timings::time(Step::Render, || {
+        // Bands take one thread each.
+        cv_threads::set(1);
+        ordered::run(
+            bands,
+            workers,
+            2 * workers,
+            || (Scratch::default(), Vec::new(), Packer::new(p.compression)),
+            |(scratch, pixels, packer), b| {
+                timings::time(Step::Composite, || renderer.band(b, scratch, pixels))?;
+                source.release(&needed[b]);
+                timings::time(Step::Save, || {
+                    let strips = pixels.chunks(strip_bytes.max(1));
+                    Ok(strips
+                        .map(|s| packer.pack(s))
+                        .collect::<std::io::Result<Vec<_>>>()?)
+                })
+            },
+            |b, strips| {
+                for s in &strips {
+                    writer.strip(s)?;
+                }
+                obs.progress(compositing, b + 1, bands);
+                Ok(())
+            },
+            || obs.is_cancelled(),
+        )
+    })?;
+    check(obs)?;
+    obs.progress(saving, 0, 1);
+    writer.finish()?;
+    // The file may have appeared while the scans were being stitched.
+    check_destination(dest, inputs, p.overwrite)?;
+    file.commit()?;
     info!("{}", t!("pipeline.log.saved", path = dest.display()));
-    obs.progress(
-        Stage::Saving {
-            group: gi,
-            groups: ng,
-        },
-        1,
-        1,
-    );
+    obs.progress(saving, 1, 1);
     obs.written(dest);
     Ok(())
 }
@@ -1062,8 +1450,11 @@ pub fn stitch(
     // Refuse a forbidden name before the slow part, and every part file
     // before the first is written.
     check_destination(output, inputs, p.overwrite)?;
+    // Not on top of what a cancelled run is still computing.
+    wait_for_abandoned(|| obs.is_cancelled());
+    check(obs)?;
     with_jobs(p.jobs, || {
-        let reg = register(inputs, p, obs)?;
+        let (reg, kept) = register_keeping(inputs, p, obs)?;
         let groups = timings::time(Step::Layout, || layout_groups(&reg, p));
         let ng = groups.len();
         if ng > 1 {
@@ -1086,7 +1477,7 @@ pub fn stitch(
             } else {
                 part_path(output, gi + 1)
             };
-            render_group(inputs, &reg, g, (gi, ng), &dest, p, obs)?;
+            render_group_with(inputs, &reg, &kept, g, (gi, ng), &dest, p, obs)?;
             written.push(dest);
         }
         Ok(written)

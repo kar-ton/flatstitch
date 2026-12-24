@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 /// A timed step, in pipeline order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// `load_image`: once for features, once more for compositing.
+    /// Reading and decoding one tile; a second time for blending only
+    /// when it was not kept (Ш-4).
     Decode,
     /// Grey copy, downscale and feature detection of one tile.
     Features,
@@ -25,11 +26,11 @@ pub enum Step {
     Verify,
     /// Groups, spanning tree, bundle adjustment, orientation, canvas.
     Layout,
-    /// Warping and blending one tile into the canvas.
+    /// Blending, compressing and writing one group (wall time).
+    Render,
+    /// Warping and blending one band; bands run in parallel.
     Composite,
-    /// Normalising the canvas into the output image.
-    Finalize,
-    /// Compressing and writing one TIFF.
+    /// Compressing one band; bands run in parallel.
     Save,
 }
 
@@ -43,8 +44,8 @@ impl Step {
         Step::Ransac,
         Step::Verify,
         Step::Layout,
+        Step::Render,
         Step::Composite,
-        Step::Finalize,
         Step::Save,
     ];
 
@@ -59,8 +60,8 @@ impl Step {
             Step::Ransac => "ransac",
             Step::Verify => "verify",
             Step::Layout => "layout",
+            Step::Render => "render",
             Step::Composite => "composite",
-            Step::Finalize => "finalize",
             Step::Save => "save",
         }
     }
@@ -70,7 +71,12 @@ impl Step {
     pub fn summed_over_threads(self) -> bool {
         matches!(
             self,
-            Step::Decode | Step::Features | Step::MatchPair | Step::Ransac
+            Step::Decode
+                | Step::Features
+                | Step::MatchPair
+                | Step::Ransac
+                | Step::Composite
+                | Step::Save
         )
     }
 }

@@ -11,6 +11,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use flatstitch_core::pipeline::{layout_groups, part_path, register, render_group, with_jobs};
+use flatstitch_core::tiff_out::Compression;
 use flatstitch_core::{NoObserver, StitchOptions};
 use serde::Deserialize;
 use tiff::decoder::Decoder;
@@ -67,7 +68,11 @@ fn check_set(name: &str, out_dir: &Path) {
     .unwrap();
     let fixtures = root().join("tests/fixtures").join(name);
     let inputs: Vec<PathBuf> = g.inputs.iter().map(|f| fixtures.join(f)).collect();
-    let p = StitchOptions::default();
+    // The references were written with LZW, the default of 1.1.0.
+    let p = StitchOptions {
+        compression: Compression::Lzw,
+        ..StitchOptions::default()
+    };
 
     let (reg, groups) = with_jobs(0, || {
         let reg = register(&inputs, &p, &NoObserver).unwrap();
