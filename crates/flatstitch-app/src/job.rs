@@ -235,6 +235,17 @@ impl Job {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
+    /// Cancel and wait until nothing of the job is running, so that the
+    /// program can exit: the unfinished output is removed and OpenCV is
+    /// not unloaded in the middle of a computation.
+    pub fn stop(mut self) {
+        self.cancel();
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        flatstitch_core::wait_for_abandoned(|| false);
+    }
+
     pub fn is_cancelling(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
