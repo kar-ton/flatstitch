@@ -7,14 +7,14 @@
 
 use std::str::FromStr;
 
-use opencv::core::{self, Mat, Scalar, CV_32F, CV_8UC1};
+use opencv::core::{self, Mat, Scalar};
 use opencv::imgproc;
 use opencv::prelude::*;
 use rayon::prelude::*;
 
 use crate::canvas::{tile_bbox, Size};
 use crate::error::{try_zeroed, Result};
-use crate::geometry::Rigid;
+use crate::geometry::{Point, Rigid};
 use crate::image::{size_of, Depth};
 
 /// Interpolation used when rotating tiles. Cubic is the default: sharp,
@@ -75,27 +75,57 @@ fn affine_mat(m: &Rigid, dx: f64, dy: f64) -> Result<Mat> {
     ])?)
 }
 
-/// `cv::DIST_L2` (moved to the geometry module in OpenCV 5; value unchanged).
-const DIST_L2: i32 = 2;
-
 /// Single-channel view of a continuous Mat's samples.
 fn samples<T: core::DataType>(m: &Mat) -> Result<Vec<T>> {
     let flat = m.reshape(1, 0)?;
     Ok(flat.data_typed::<T>()?.to_vec())
 }
 
-/// Distance-transform feather weight `(dist / peak) ^ power`.
-fn feather_weight(mask: &Mat, power: f32) -> Result<Vec<f32>> {
-    let mut dist = Mat::default();
-    imgproc::distance_transform(mask, &mut dist, DIST_L2, imgproc::DIST_MASK_5, CV_32F)?;
-    let mut peak = 0.0f64;
-    core::min_max_loc(&dist, None, Some(&mut peak), None, None, &core::no_array())?;
-    let mut w = dist.data_typed::<f32>()?.to_vec();
-    if peak > 0.0 {
-        let peak = peak as f32;
-        w.par_iter_mut().for_each(|v| *v = (*v / peak).powf(power));
+/// Smallest weight of a covered pixel: high powers would otherwise
+/// underflow to 0, which means "not covered".
+const MIN_WEIGHT: f32 = 1e-30;
+
+/// Feather weight of a tile (К-3): distance from the pixel to the nearest
+/// side of the tile rectangle, `(min(u, W-u, v, H-v) / (min(W, H) / 2)) ^ p`.
+/// It falls to 0 at the tile edge whatever the tilt.
+struct Feather {
+    /// Canvas pixel -> tile pixel.
+    inv: Rigid,
+    w: f64,
+    h: f64,
+    half: f64,
+    power: f32,
+}
+
+impl Feather {
+    fn new(tile: Size, affine: &Rigid, power: f32) -> Self {
+        Feather {
+            inv: affine.inverse(),
+            w: tile.w as f64,
+            h: tile.h as f64,
+            half: tile.w.min(tile.h) as f64 / 2.0,
+            power,
+        }
     }
-    Ok(w)
+
+    /// Weight at canvas pixel `(x, y)`; 0 outside the tile.
+    fn at(&self, x: usize, y: usize) -> f32 {
+        let q = self.inv.apply(&Point::new(x as f64, y as f64));
+        // Pixel k spans k-0.5 .. k+0.5, so its centre is k+0.5 from the side.
+        let (u, v) = (q.x + 0.5, q.y + 0.5);
+        let d = u.min(self.w - u).min(v).min(self.h - v);
+        if d <= 0.0 {
+            return 0.0;
+        }
+        let d = (d / self.half) as f32;
+        let w = if self.power == 6.0 {
+            let d2 = d * d;
+            d2 * d2 * d2
+        } else {
+            d.powf(self.power)
+        };
+        w.max(MIN_WEIGHT)
+    }
 }
 
 /// Blended canvas plus which pixels any tile covered.
@@ -158,22 +188,7 @@ impl StreamingCompositor {
             Scalar::all(0.0),
             core::AlgorithmHint::ALGO_HINT_DEFAULT,
         )?;
-        let src_mask =
-            Mat::new_rows_cols_with_default(img.rows(), img.cols(), CV_8UC1, Scalar::all(255.0))?;
-        let mut mask = Mat::default();
-        imgproc::warp_affine(
-            &src_mask,
-            &mut mask,
-            &m,
-            dsize,
-            imgproc::INTER_NEAREST,
-            core::BORDER_CONSTANT,
-            Scalar::all(0.0),
-            core::AlgorithmHint::ALGO_HINT_DEFAULT,
-        )?;
-        drop(src_mask);
-        let w_map = feather_weight(&mask, self.sharpen_power)?;
-        drop(mask);
+        let feather = Feather::new(size_of(img), affine, self.sharpen_power);
 
         let values: Vec<f32> = match Depth::of(&warped) {
             Depth::U8 => samples::<u8>(&warped)?.into_iter().map(f32::from).collect(),
@@ -193,11 +208,13 @@ impl StreamingCompositor {
             .zip(wt_rows.par_chunks_mut(cw))
             .enumerate()
             .for_each(|(ly, (arow, wrow))| {
-                let wl = &w_map[ly * lw..(ly + 1) * lw];
                 let vl = &values[ly * lw * c..(ly + 1) * lw * c];
                 for lx in 0..lw {
-                    let w = wl[lx];
                     let x = x0 + lx;
+                    let w = feather.at(x, y0 + ly);
+                    if w == 0.0 {
+                        continue;
+                    }
                     for ch in 0..c {
                         arow[x * c + ch] += vl[lx * c + ch] * w;
                     }
@@ -341,6 +358,7 @@ pub fn finalize(comp: Composite, depth: Depth, with_alpha: bool) -> Result<(Outp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opencv::core::CV_8UC1;
 
     #[test]
     fn bbox_of_mask() {
@@ -373,5 +391,88 @@ mod tests {
         assert_eq!(&px[k..k + 3], &data[s..s + 3]);
         assert_eq!(px[k + 3], 255);
         assert!(gaps < 4 * 5);
+    }
+
+    fn flat(w: i32, h: i32, v: f64) -> Mat {
+        Mat::new_rows_cols_with_default(h, w, CV_8UC1, Scalar::all(v)).unwrap()
+    }
+
+    /// Blend tiles onto a `w` x `h` canvas; 8-bit pixels and gap count.
+    fn blend(w: usize, h: usize, power: f32, tiles: &[(Mat, Rigid)]) -> (Size, Vec<u8>, usize) {
+        let mut comp =
+            StreamingCompositor::new(Size { w, h }, 1, power, 255.0, Interpolation::Cubic).unwrap();
+        for (img, m) in tiles {
+            comp.add_tile(img, m).unwrap();
+        }
+        let (out, gaps) = finalize(comp.finish(), Depth::U8, false).unwrap();
+        let Pixels::U8(px) = out.pixels else { panic!() };
+        (out.size, px, gaps)
+    }
+
+    /// К-3 as seen on real scans: the untilted reference tile ends in a
+    /// white scanner margin, the next tile has paper there.
+    #[test]
+    fn white_margin_of_untilted_tile_does_not_show() {
+        for theta in [0.0, 0.002] {
+            let mut a = flat(400, 300, 200.0);
+            Mat::roi_mut(&mut a, core::Rect::new(380, 0, 20, 300))
+                .unwrap()
+                .set_to(&Scalar::all(255.0), &core::no_array())
+                .unwrap();
+            let b = flat(400, 300, 200.0);
+            let (size, px, _) = blend(
+                601,
+                301,
+                6.0,
+                &[
+                    (a, Rigid::identity()),
+                    (b, Rigid::from_angle(theta, 200.0, 0.0)),
+                ],
+            );
+            for y in 50..250 {
+                for x in 210..590 {
+                    let v = px[y * size.w + x];
+                    assert!((199..=201).contains(&v), "theta {theta}: {v} at {x}, {y}");
+                }
+            }
+        }
+    }
+
+    /// П-3 on flat tiles, 20 levels apart, with and without tilt.
+    #[test]
+    fn seam_is_smooth_with_and_without_tilt() {
+        for theta in [0.0, 0.01] {
+            let (size, px, _) = blend(
+                601,
+                310,
+                6.0,
+                &[
+                    (flat(400, 300, 200.0), Rigid::identity()),
+                    (flat(400, 300, 180.0), Rigid::from_angle(theta, 200.0, 0.0)),
+                ],
+            );
+            for y in 55..245 {
+                let row = &px[y * size.w + 5..y * size.w + 590];
+                for (x, w) in row.windows(2).enumerate() {
+                    let step = w[0].abs_diff(w[1]);
+                    assert!(step <= 3, "theta {theta}: step {step} at {}, {y}", x + 5);
+                }
+            }
+        }
+    }
+
+    /// Weights near the edge must not underflow to "not covered".
+    #[test]
+    fn covered_up_to_the_edge_at_any_power() {
+        for power in [0.0, 1.0, 6.0, 50.0] {
+            let (size, px, gaps) = blend(
+                400,
+                300,
+                power,
+                &[(flat(400, 300, 90.0), Rigid::identity())],
+            );
+            assert_eq!((size, gaps), (Size { w: 400, h: 300 }, 0), "power {power}");
+            assert!(px.iter().all(|&v| v == 90), "power {power}");
+        }
     }
 }
