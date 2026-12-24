@@ -248,7 +248,7 @@ impl<'a> Tiff<'a> {
             return None;
         }
         let (num, den) = (self.uint(at, 4)?, self.uint(at.checked_add(4)?, 4)?);
-        (den > 0).then(|| num as f64 / den as f64)
+        (den > 0).then_some(num as f64 / den as f64)
     }
 
     fn meta(&self) -> ScanMeta {
