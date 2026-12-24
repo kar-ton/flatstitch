@@ -8,7 +8,8 @@
 ///
 /// By default it raises its limit for that up to 32 MiB as such blocks are
 /// freed, and then keeps them in the heap of the thread that asked, where
-/// the next step cannot use them: on s30 that was 0.15 GB of the peak. A
+/// the next step cannot use them. With [`release_free_memory`] this
+/// takes the peak on s30 from 0.83 to 0.63 GB. A
 /// limit much below 16 MiB costs time, as every new block is cleared by
 /// the system. The setting is for the whole process; does nothing with
 /// other C libraries.

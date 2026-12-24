@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use flatstitch_core::compositor::Interpolation;
-use flatstitch_core::pipeline::{layout_groups, register, render_group};
+use flatstitch_core::pipeline::{layout_groups, register, register_keeping, render_group};
 use flatstitch_core::tiff_out::Compression;
 use flatstitch_core::{
     stitch, wait_for_abandoned, Background, Downscale, NoObserver, Observer, StitchError,
@@ -148,6 +148,16 @@ fn same_file_for_any_threads_and_decoding() {
                     p
                 })
                 .collect();
+            let p = StitchOptions {
+                downscale: Downscale::Factor(1.5),
+                ..StitchOptions::default()
+            };
+            let (_, kept) = register_keeping(&inputs, &p, &NoObserver).unwrap();
+            assert_eq!(
+                kept.count(),
+                inputs.len(),
+                "{name}: nothing kept to compare"
+            );
             for (background, alpha) in [(Background::Transparent, 1), (Background::White, 0)] {
                 for (interpolation, power, compression) in [
                     (Interpolation::Cubic, 6.0, Compression::Zlib),
@@ -161,6 +171,8 @@ fn same_file_for_any_threads_and_decoding() {
                         interpolation,
                         sharpen_power: power,
                         compression,
+                        // Only reduced scans are kept in memory.
+                        downscale: Downscale::Factor(1.5),
                         overwrite: true,
                         ..StitchOptions::default()
                     };

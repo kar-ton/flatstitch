@@ -381,6 +381,15 @@ pub fn wait_for_abandoned(give_up: impl Fn() -> bool) {
     }
 }
 
+/// After a failure, wait for the step still running: the caller is likely
+/// to exit with the error message. A cancelled run is not held up (Я-5).
+fn settle<T>(r: Result<T>, obs: &dyn Observer) -> Result<T> {
+    if matches!(&r, Err(e) if !matches!(e, StitchError::Cancelled)) {
+        wait_for_abandoned(|| obs.is_cancelled());
+    }
+    r
+}
+
 /// Decoded tiles kept from the registration for blending (Ш-4). A tile
 /// is handed out once.
 #[derive(Default)]
@@ -389,6 +398,13 @@ pub struct KeptTiles(Vec<Mutex<Option<Arc<Mat>>>>);
 impl KeptTiles {
     fn new(n: usize) -> KeptTiles {
         KeptTiles((0..n).map(|_| Mutex::new(None)).collect())
+    }
+
+    /// How many tiles are held now.
+    pub fn count(&self) -> usize {
+        (0..self.0.len())
+            .filter(|&k| self.slot(k).is_some_and(|s| s.is_some()))
+            .count()
     }
 
     fn slot(&self, k: usize) -> Option<std::sync::MutexGuard<'_, Option<Arc<Mat>>>> {
@@ -689,8 +705,7 @@ fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Resul
     // Decoding is over; its buffers are not needed for the pyramids.
     flatstitch_simd::release_free_memory();
     cv_threads::set(rayon::current_num_threads());
-    // One thread for all tiles: with a new one for each, glibc spread the
-    // pyramids over several heaps and s30 took 0.2 GB more.
+    // One thread takes the tiles in turn: OpenCV itself uses all cores.
     let (detector, max) = (p.detector, p.max_features);
     let (jobs, results) = (mpsc::channel(), mpsc::channel());
     for t in prepared {
@@ -1453,7 +1468,7 @@ pub fn stitch(
     // Not on top of what a cancelled run is still computing.
     wait_for_abandoned(|| obs.is_cancelled());
     check(obs)?;
-    with_jobs(p.jobs, || {
+    let result = with_jobs(p.jobs, || {
         let (reg, kept) = register_keeping(inputs, p, obs)?;
         let groups = timings::time(Step::Layout, || layout_groups(&reg, p));
         let ng = groups.len();
@@ -1481,12 +1496,35 @@ pub fn stitch(
             written.push(dest);
         }
         Ok(written)
-    })
+    });
+    settle(result, obs)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The program exits after an error, and must not do so while
+    /// OpenCV is computing.
+    #[test]
+    fn a_failure_waits_for_the_running_step() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let run = |e: StitchError| {
+            let done = Arc::new(AtomicBool::new(false));
+            let d = Arc::clone(&done);
+            let (tx, rx) = mpsc::channel::<()>();
+            let t = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                d.store(true, Ordering::SeqCst);
+                drop(tx);
+            });
+            drop(Waiting::new(t, rx));
+            assert!(settle(Err::<(), _>(e), &NoObserver).is_err());
+            done.load(Ordering::SeqCst)
+        };
+        assert!(run(StitchError::NeedTwoImages));
+        assert!(!run(StitchError::Cancelled));
+    }
 
     #[test]
     fn auto_factor() {
