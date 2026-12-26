@@ -18,6 +18,10 @@ Rewritten in Rust. The options and the settings file are the same as in
 - **GUI:** a running stitch can be cancelled; progress covers every stage;
   the output name moves on to the next free one after each stitch, so a
   second run never overwrites the first.
+- **GUI, quicker results:** scans are read and searched for features as soon
+  as they are added, so pressing "Stitch" leaves only matching and
+  blending; the preview of the result appears together with the file. Until
+  then the scans may take up to 1 GB of memory.
 - **Faster at the same memory:** 4 scans of 8 MP in 2.24 s instead of
   3.25 s.
 - **`--jobs`** now sets worker threads (pair matching, blending, TIFF

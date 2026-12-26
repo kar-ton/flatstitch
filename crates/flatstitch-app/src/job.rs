@@ -9,13 +9,16 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use flatstitch_core::{stitch, Observer, Stage, StitchError};
+use flatstitch_core::preview::Rgb8;
+use flatstitch_core::{stitch_with, Observer, Scans, Stage, StitchError};
 use flatstitch_i18n::t;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
+use crate::ahead::Paused;
 use crate::settings::Settings;
+use crate::thumbs::RESULT_SIZE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogLevel {
@@ -36,8 +39,16 @@ pub struct Outcome {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum JobEvent {
-    Log { level: LogLevel, text: String },
-    Progress { fraction: f32, text: String },
+    Log {
+        level: LogLevel,
+        text: String,
+    },
+    Progress {
+        fraction: f32,
+        text: String,
+    },
+    /// Of the first written file; the job may still fail after it.
+    Preview(Rgb8),
     Finished(Outcome),
 }
 
@@ -156,6 +167,12 @@ impl Observer for JobObserver {
     fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
+    fn preview_size(&self, group: usize) -> Option<(usize, usize)> {
+        (group == 0).then_some(RESULT_SIZE)
+    }
+    fn preview(&self, _path: &Path, img: Rgb8) {
+        self.sink.send(JobEvent::Preview(img));
+    }
 }
 
 /// A running (or finished) stitch.
@@ -172,6 +189,29 @@ impl Job {
         inputs: Vec<PathBuf>,
         output: PathBuf,
         settings: &Settings,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Job {
+        Self::launch(inputs, output, settings, Arc::default(), None, wake)
+    }
+
+    /// [`Self::start`] with what was found ahead (Ш-8), once the search
+    /// has stopped.
+    pub fn start_after(
+        inputs: Vec<PathBuf>,
+        output: PathBuf,
+        settings: &Settings,
+        (scans, paused): (Arc<Scans>, Paused),
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Job {
+        Self::launch(inputs, output, settings, scans, Some(paused), wake)
+    }
+
+    fn launch(
+        inputs: Vec<PathBuf>,
+        output: PathBuf,
+        settings: &Settings,
+        scans: Arc<Scans>,
+        paused: Option<Paused>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Job {
         let (tx, rx) = channel();
@@ -199,8 +239,13 @@ impl Job {
                     for p in &inputs {
                         tracing::info!("  - {}", p.display());
                     }
+                    // Both set OpenCV's thread count. Waited for here, not
+                    // in the window's thread.
+                    if let Some(p) = &paused {
+                        p.wait(|| obs.is_cancelled());
+                    }
                     catch_unwind(AssertUnwindSafe(|| {
-                        stitch(&inputs, &output, &options, &obs)
+                        stitch_with(&inputs, &output, &options, &obs, &scans)
                     }))
                 });
                 let (result, was_cancelled) = match collected {

@@ -29,8 +29,10 @@ use crate::memory;
 use crate::meta::{icc_space, ScanMeta};
 use crate::ordered;
 use crate::orient::snap_output_orientation;
+use crate::preview::{self, Part, Rgb8, Samples, Shrink};
 use crate::register::{quick_model, register_pairs, PairParams, QuickParams, Strongest};
-use crate::tiff_out::{writer_on, Compression, Packer, PendingFile, TiffSpec};
+use crate::scans::{Decoded, Missing, Scans, Search, Stamp};
+use crate::tiff_out::{writer_on, Compression, Packer, PendingFile, TiffSpec, BAND_ROWS};
 use crate::timings::{self, Step};
 use crate::verify::{self, Thumb, Verdict};
 
@@ -277,6 +279,13 @@ pub trait Observer: Sync {
     }
     /// A file was written.
     fn written(&self, _path: &Path) {}
+    /// Largest size of the preview wanted of a group's result, if any
+    /// (Ш-8).
+    fn preview_size(&self, _group: usize) -> Option<(usize, usize)> {
+        None
+    }
+    /// That preview, made while blending; called after [`Self::written`].
+    fn preview(&self, _path: &Path, _img: Rgb8) {}
 }
 
 /// Observer that ignores everything.
@@ -526,23 +535,11 @@ pub struct GroupLayout {
     pub layout: Layout,
 }
 
-/// A decoded tile reduced to what feature detection needs (Ш-7).
-struct Prepared {
-    info: TileInfo,
-    meta: ScanMeta,
-    thumb: Thumb,
-    /// Grey working copy, reduced by `factor`.
-    small: Mat,
-    factor: f64,
-}
-
 /// Read and decode a tile without its alpha channel.
 fn decode(path: &Path) -> Result<(Mat, bool, ScanMeta)> {
-    timings::time(Step::Decode, || {
-        let (img, meta) = image::load_with_meta(path)?;
-        let color = image::is_color(&img);
-        Ok((image::drop_alpha(img)?, color, meta))
-    })
+    let (img, meta) = image::load_with_meta(path)?;
+    let color = image::is_color(&img);
+    Ok((image::drop_alpha(img)?, color, meta))
 }
 
 fn working_copy(gray: Mat, factor: f64) -> Result<Mat> {
@@ -553,16 +550,39 @@ fn working_copy(gray: Mat, factor: f64) -> Result<Mat> {
     }
 }
 
-/// Decode one tile and make its grey copies: the 1/8 one for the pixel
-/// check and the working one, reduced by `factor` or by what
-/// `downscale` gives for its size. The decoded tile is returned too if
-/// `keep` agrees to its size in bytes.
+/// Decode one scan and make its grey copies: the 1/8 one for the pixel
+/// check and the working one, reduced by what `downscale` gives for its
+/// size; also its thumbnail if the window wants one. The pixels are kept
+/// if `keep` agrees to their size in bytes and the reduction. The results
+/// go into `scans`.
 fn prepare(
     path: &Path,
+    stamp: Option<Stamp>,
     downscale: Downscale,
-    keep: impl FnOnce(u64) -> bool,
-) -> Result<(Prepared, Option<Mat>)> {
-    let (img, color, meta) = decode(path)?;
+    scans: &Scans,
+    keep: impl FnOnce(u64, f64) -> bool,
+) -> Result<()> {
+    // Only the reduction has changed.
+    if let (Some(img), Some(info)) = (scans.pixels(path), scans.info(path)) {
+        let factor = downscale.factor_for(info.size);
+        let small = timings::time(Step::Features, || {
+            working_copy(image::to_gray_u8(&img)?, factor)
+        })?;
+        scans.put_small(path, stamp, (small, factor));
+        return Ok(());
+    }
+    let (img, meta) = match image::load_with_meta(path) {
+        Ok(r) => r,
+        Err(e) => {
+            scans.put_failure(path, stamp, e.to_string());
+            return Err(e);
+        }
+    };
+    if let Some(size) = scans.thumb_size(path) {
+        scans.thumb_ready(path, preview::shrunk(&img, size)?);
+    }
+    let color = image::is_color(&img);
+    let img = image::drop_alpha(img)?;
     let info = TileInfo {
         size: image::size_of(&img),
         depth: Depth::of(&img),
@@ -572,20 +592,13 @@ fn prepare(
     let bytes = (img.total() * img.elem_size()?) as u64;
     timings::time(Step::Features, || {
         let gray = image::to_gray_u8(&img)?;
-        // A scan small enough to be searched at full size decodes in a
-        // fraction of the time its search takes: not worth the memory.
-        let kept = (factor > 1.0 && keep(bytes)).then_some(img);
+        let kept = keep(bytes, factor).then(|| Arc::new(img));
         // К-1: a 1/8 copy for the pixel check, whatever --downscale.
-        let thumb = Thumb::new(&gray)?;
+        let check = Thumb::new(&gray)?;
         let small = working_copy(gray, factor)?;
-        let p = Prepared {
-            info,
-            meta,
-            thumb,
-            small,
-            factor,
-        };
-        Ok((p, kept))
+        let decoded = Decoded { info, meta, check };
+        scans.put_decoded(path, stamp, decoded, (small, factor), kept);
+        Ok(())
     })
 }
 
@@ -615,64 +628,125 @@ struct Detected {
     kept: KeptTiles,
 }
 
+/// Most memory the pixels of scans may take while the program waits for
+/// the user to press "Stitch" (Ш-8).
+pub const AHEAD_PIXELS: u64 = 1 << 30;
+
+/// Who wants the features.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// A stitch: the first error ends it.
+    Stitch,
+    /// The window, before the user asks for a stitch: what cannot be done
+    /// is left for the stitch to report.
+    Ahead,
+}
+
 /// Ш-7, in two steps. Decoding and reducing, single-threaded inside, run
 /// for as many tiles at once as the memory budget allows. SIFT, whose
 /// pyramid is many times the working copy, then runs one tile at a time
 /// with OpenCV's threads: on s12 several tiles at once saved 0.4 s of
 /// 1.0 s and took 3 GB more. What the budget leaves after both holds
-/// decoded tiles for blending (Ш-4).
-fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Result<Detected> {
-    // Needs come from the headers, before anything is decoded. A tile
-    // whose header is not understood counts as the largest known one.
-    let sizes: Vec<Option<Size>> = paths.iter().map(|q| memory::header_size(q)).collect();
-    let need = |f: fn(Size, f64) -> u64| -> Vec<u64> {
-        let known: Vec<Option<u64>> = sizes
-            .iter()
-            .map(|s| s.map(|s| f(s, p.downscale.factor_for(s))))
-            .collect();
-        let largest = known.iter().flatten().copied().max().unwrap_or(0);
-        known.iter().map(|n| n.unwrap_or(largest)).collect()
+/// decoded tiles for blending (Ш-4). Only what `scans` does not have yet
+/// is computed (Ш-8); `searched(k)` follows each tile in order.
+fn complete(
+    paths: &[PathBuf],
+    p: &StitchOptions,
+    obs: &dyn Observer,
+    scans: &Arc<Scans>,
+    purpose: Purpose,
+    mut searched: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    let ahead = purpose == Purpose::Ahead;
+    let stamps = scans.begin(paths);
+    let search = Search {
+        detector: p.detector,
+        max: p.max_features,
+        downscale: p.downscale,
     };
-    let decode_needs = need(memory::decode_need);
-    let copies: u64 = need(memory::work_bytes).iter().sum();
-    let sift_needs: Vec<u64> = need(memory::sift_need)
-        .iter()
-        .map(|n| n.saturating_add(copies))
+    let missing: Vec<Missing> = paths.iter().map(|q| scans.missing(q, &search)).collect();
+    let mut todo: Vec<usize> = (0..paths.len())
+        .filter(|&k| missing[k] != Missing::Nothing && !(ahead && scans.has_failed(&paths[k])))
         .collect();
-    let budget = memory::budget(p.max_memory_mb);
-    let too_much = |k: usize, need: u64| StitchError::NotEnoughMemory {
-        path: paths[k].clone(),
-        need,
-        budget,
-    };
-    if let Err(k) = memory::concurrent_tiles(budget, &sift_needs, 1) {
-        return Err(too_much(k, sift_needs[k]));
-    }
-    let at_once = memory::concurrent_tiles(budget, &decode_needs, rayon::current_num_threads())
-        .map_err(|k| too_much(k, decode_needs[k]))?;
-    info!(
-        "{}",
-        t!(
-            "pipeline.log.tiles_at_once",
-            n = at_once,
-            budget = budget / (1 << 20)
-        )
-    );
-    let largest = |v: &[u64]| v.iter().copied().max().unwrap_or(0);
-    let busy = largest(&sift_needs).max(largest(&decode_needs).saturating_mul(at_once as u64));
-    let to_keep = budget.saturating_sub(busy);
-    let kept_bytes = Arc::new(Mutex::new(0u64));
 
-    let mut out = Detected {
-        kept: KeptTiles::new(paths.len()),
-        ..Detected::default()
-    };
-    let prepared: Vec<Prepared> = {
-        let one = |(k, path): (usize, &PathBuf)| {
-            let (path, downscale) = (path.clone(), p.downscale);
-            let kept_bytes = Arc::clone(&kept_bytes);
-            let (t, img) = interruptible(obs, move || {
-                prepare(&path, downscale, |bytes| {
+    if !todo.is_empty() {
+        // Needs come from the headers, before anything is decoded. A tile
+        // whose header is not understood counts as the largest known one.
+        let sizes: Vec<Option<Size>> = todo
+            .iter()
+            .map(|&k| match scans.info(&paths[k]) {
+                Some(i) => Some(i.size),
+                None => memory::header_size(&paths[k]),
+            })
+            .collect();
+        let need = |f: fn(Size, f64) -> u64| -> Vec<u64> {
+            let known: Vec<Option<u64>> = sizes
+                .iter()
+                .map(|s| s.map(|s| f(s, p.downscale.factor_for(s))))
+                .collect();
+            let largest = known.iter().flatten().copied().max().unwrap_or(0);
+            known.iter().map(|n| n.unwrap_or(largest)).collect()
+        };
+        let largest = |v: &[u64]| v.iter().copied().max().unwrap_or(0);
+        let decode_needs = need(memory::decode_need);
+        let copies: u64 = need(memory::work_bytes).iter().sum();
+        let sift_needs: Vec<u64> = need(memory::sift_need)
+            .iter()
+            .map(|n| n.saturating_add(copies))
+            .collect();
+        // Pixels kept earlier are part of the budget. They only save time,
+        // so they go first when it is short.
+        let held = scans.held();
+        let total = memory::budget_holding(p.max_memory_mb, held);
+        let budget =
+            if largest(&sift_needs).max(largest(&decode_needs)) > total.saturating_sub(held) {
+                scans.drop_pixels();
+                total
+            } else {
+                total - held
+            };
+        let too_much = |k: usize, need: u64| StitchError::NotEnoughMemory {
+            path: paths[todo[k]].clone(),
+            need,
+            budget,
+        };
+        let at_once = memory::concurrent_tiles(budget, &sift_needs, 1)
+            .map_err(|k| too_much(k, sift_needs[k]))
+            .and_then(|_| {
+                memory::concurrent_tiles(budget, &decode_needs, rayon::current_num_threads())
+                    .map_err(|k| too_much(k, decode_needs[k]))
+            });
+        let at_once = match at_once {
+            Ok(n) => n,
+            // Thumbnails are still wanted.
+            Err(_) if ahead => 1,
+            Err(e) => return Err(e),
+        };
+        info!(
+            "{}",
+            t!(
+                "pipeline.log.tiles_at_once",
+                n = at_once,
+                budget = budget / (1 << 20)
+            )
+        );
+        let busy = largest(&sift_needs).max(largest(&decode_needs).saturating_mul(at_once as u64));
+        let mut to_keep = budget.saturating_sub(busy);
+        if ahead {
+            to_keep = to_keep.min(AHEAD_PIXELS.saturating_sub(scans.held()));
+        }
+        let kept_bytes = Arc::new(Mutex::new(0u64));
+        let one = |&k: &usize| {
+            let (path, stamp, downscale) = (paths[k].clone(), stamps[k], p.downscale);
+            let (scans, kept_bytes) = (Arc::clone(scans), Arc::clone(&kept_bytes));
+            let done = interruptible(obs, move || {
+                prepare(&path, stamp, downscale, &scans, |bytes, factor| {
+                    // A scan small enough to be searched at full size
+                    // decodes in a fraction of the time its search takes:
+                    // not worth the memory during a stitch.
+                    if !ahead && factor <= 1.0 {
+                        return false;
+                    }
                     let mut total = kept_bytes.lock().unwrap_or_else(PoisonError::into_inner);
                     let fits = total.saturating_add(bytes) <= to_keep;
                     if fits {
@@ -680,15 +754,20 @@ fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Resul
                     }
                     fits
                 })
-            })?;
-            if let Some(img) = img {
-                out.kept.put(k, Arc::new(img));
+            });
+            match done {
+                Err(e) if !ahead || matches!(e, StitchError::Cancelled) => Err(e),
+                _ => Ok(()),
             }
-            Ok(t)
         };
+        let to_prepare: Vec<usize> = todo
+            .iter()
+            .copied()
+            .filter(|&k| missing[k] == Missing::Copy)
+            .collect();
         if at_once == 1 {
-            paths.iter().enumerate().map(one).collect::<Result<_>>()?
-        } else {
+            to_prepare.iter().try_for_each(one)?;
+        } else if !to_prepare.is_empty() {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(at_once)
                 .build()
@@ -698,42 +777,115 @@ fn detect_all(paths: &[PathBuf], p: &StitchOptions, obs: &dyn Observer) -> Resul
             cv_threads::set(1);
             pool.install(|| {
                 use rayon::prelude::*;
-                paths.par_iter().enumerate().map(one).collect::<Result<_>>()
-            })?
+                to_prepare.par_iter().try_for_each(one)
+            })?;
         }
-    };
-    // Decoding is over; its buffers are not needed for the pyramids.
-    flatstitch_simd::release_free_memory();
+        // Decoding is over; its buffers are not needed for the pyramids.
+        flatstitch_simd::release_free_memory();
+        if ahead {
+            let mut fits = sift_needs.iter().map(|&n| n <= budget);
+            todo.retain(|_| fits.next().unwrap_or(false));
+        }
+    }
+
     cv_threads::set(rayon::current_num_threads());
     // One thread takes the tiles in turn: OpenCV itself uses all cores.
-    let (detector, max) = (p.detector, p.max_features);
-    let (jobs, results) = (mpsc::channel(), mpsc::channel());
-    for t in prepared {
-        // The receiver is still here.
-        let _ = jobs.0.send((t.small, t.info.size));
-        out.tiles.push(t.info);
-        out.meta.push(t.meta);
-        out.thumbs.push(t.thumb);
-        out.factors.push(t.factor);
-    }
-    drop(jobs.0);
-    let (jobs, send) = (jobs.1, results.0);
+    let (send, results) = mpsc::channel();
+    let list: Vec<(PathBuf, Option<Stamp>)> = todo
+        .iter()
+        .map(|&k| (paths[k].clone(), stamps[k]))
+        .collect();
+    let store = Arc::clone(scans);
     let thread = std::thread::Builder::new().spawn(move || {
-        for (small, size) in jobs {
+        for (path, stamp) in list {
             // Nobody listens any more after a cancellation.
-            if send.send(features_of(&small, size, detector, max)).is_err() {
+            if send
+                .send(search_one(&path, stamp, &search, &store))
+                .is_err()
+            {
                 return;
             }
         }
     })?;
-    let mut waiting = Waiting::new(thread, results.1);
+    let mut waiting = Waiting::new(thread, results);
+    let mut todo = todo.into_iter().peekable();
     for k in 0..paths.len() {
-        let f = waiting.next(obs)??;
-        obs.progress(Stage::Features, k + 1, paths.len());
-        log_feature_count(paths, k, &f);
-        out.features.push(f);
+        if todo.next_if_eq(&k).is_some() {
+            match waiting.next(obs)? {
+                Err(e) if !ahead => return Err(e),
+                _ => {}
+            }
+        }
+        searched(k)?;
     }
+    Ok(())
+}
+
+/// Features of one scan whose working copy is ready. The result is stored
+/// even if the caller has stopped waiting.
+fn search_one(path: &Path, stamp: Option<Stamp>, s: &Search, scans: &Scans) -> Result<()> {
+    // The same file given twice.
+    if scans.missing(path, s) == Missing::Nothing {
+        return Ok(());
+    }
+    let (small, factor, info) = scans
+        .take_small(path)
+        .ok_or_else(|| StitchError::CannotRead(path.to_path_buf()))?;
+    let f = features_of(&small, info.size, s.detector, s.max)?;
+    scans.put_found(path, stamp, (s.detector, s.max, factor), f);
+    Ok(())
+}
+
+/// Everything the registration needs to know about the tiles.
+fn detect_all(
+    paths: &[PathBuf],
+    p: &StitchOptions,
+    obs: &dyn Observer,
+    scans: &Arc<Scans>,
+) -> Result<Detected> {
+    let mut out = Detected {
+        kept: KeptTiles::new(paths.len()),
+        ..Detected::default()
+    };
+    complete(paths, p, obs, scans, Purpose::Stitch, |k| {
+        check(obs)?;
+        let t = scans
+            .tile(&paths[k])
+            .ok_or_else(|| StitchError::CannotRead(paths[k].clone()))?;
+        obs.progress(Stage::Features, k + 1, paths.len());
+        log_feature_count(paths, k, &t.features);
+        out.features.push(t.features);
+        out.tiles.push(t.decoded.info);
+        out.meta.push(t.decoded.meta);
+        out.thumbs.push(t.decoded.check);
+        out.factors.push(t.factor);
+        if let Some(img) = t.pixels {
+            out.kept.put(k, img);
+        }
+        Ok(())
+    })?;
     Ok(out)
+}
+
+/// Ш-8: decode `paths` and look for their features before the user asks
+/// for a stitch, into `scans`. Errors are not reported here, except for
+/// unreadable files to the thumbnails' receiver; the stitch finds the
+/// rest itself. Must not run at the same time as a stitch: cancel it and
+/// wait until it returns.
+pub fn search_ahead(
+    paths: &[PathBuf],
+    p: &StitchOptions,
+    scans: &Arc<Scans>,
+    obs: &dyn Observer,
+) -> Result<()> {
+    p.validate()?;
+    wait_for_abandoned(|| obs.is_cancelled());
+    check(obs)?;
+    let r = with_jobs(p.jobs, || {
+        complete(paths, p, obs, scans, Purpose::Ahead, |_| Ok(()))
+    });
+    flatstitch_simd::release_free_memory();
+    r
 }
 
 fn file_name(paths: &[PathBuf], k: usize) -> String {
@@ -884,6 +1036,16 @@ pub fn register_keeping(
     p: &StitchOptions,
     obs: &dyn Observer,
 ) -> Result<(Registration, KeptTiles)> {
+    register_with(inputs, p, obs, &Arc::default())
+}
+
+/// [`register_keeping`], using what `scans` already has.
+fn register_with(
+    inputs: &[PathBuf],
+    p: &StitchOptions,
+    obs: &dyn Observer,
+    scans: &Arc<Scans>,
+) -> Result<(Registration, KeptTiles)> {
     p.validate()?;
     if inputs.len() < 2 {
         return Err(StitchError::NeedTwoImages);
@@ -897,7 +1059,7 @@ pub fn register_keeping(
         thumbs,
         mut factors,
         kept,
-    } = detect_all(inputs, p, obs)?;
+    } = detect_all(inputs, p, obs, scans)?;
 
     info!(
         "{}",
@@ -1401,6 +1563,17 @@ pub fn render_group_with(
         tile: &|m| source.get(m),
     };
     let strip_bytes = spec.row_bytes() * spec.rows_per_strip();
+    // Ш-8: the preview is summed up band by band; reading the finished
+    // file back for it took longer than the stitch itself.
+    let shrink = obs.preview_size(gi).and_then(|max| {
+        let samples = Samples {
+            channels: options.channels(),
+            wide: depth == Depth::U16,
+            over_white: false,
+        };
+        Shrink::new((size.w, size.h), max, samples)
+    });
+    let mut preview = shrink.as_ref().map(Shrink::start);
     let compositing = Stage::Compositing {
         group: gi,
         groups: ng,
@@ -1424,14 +1597,19 @@ pub fn render_group_with(
             |(scratch, pixels, packer), b| {
                 timings::time(Step::Composite, || renderer.band(b, scratch, pixels))?;
                 source.release(&needed[b]);
+                let part: Option<Part> = shrink.as_ref().map(|s| s.rows(b * BAND_ROWS, pixels));
                 timings::time(Step::Save, || {
                     let strips = pixels.chunks(strip_bytes.max(1));
-                    Ok(strips
+                    let strips = strips
                         .map(|s| packer.pack(s))
-                        .collect::<std::io::Result<Vec<_>>>()?)
+                        .collect::<std::io::Result<Vec<_>>>()?;
+                    Ok((strips, part))
                 })
             },
-            |b, strips| {
+            |b, (strips, part)| {
+                if let (Some(s), Some(total), Some(part)) = (&shrink, &mut preview, &part) {
+                    s.add(total, part);
+                }
                 for s in &strips {
                     writer.strip(s)?;
                 }
@@ -1450,6 +1628,9 @@ pub fn render_group_with(
     info!("{}", t!("pipeline.log.saved", path = dest.display()));
     obs.progress(saving, 1, 1);
     obs.written(dest);
+    if let (Some(s), Some(total)) = (&shrink, &preview) {
+        obs.preview(dest, s.finish(total));
+    }
     Ok(())
 }
 
@@ -1461,6 +1642,18 @@ pub fn stitch(
     p: &StitchOptions,
     obs: &dyn Observer,
 ) -> Result<Vec<PathBuf>> {
+    stitch_with(inputs, output, p, obs, &Arc::default())
+}
+
+/// [`stitch`], using what `scans` already has and adding to it (Ш-8). The
+/// result is the same.
+pub fn stitch_with(
+    inputs: &[PathBuf],
+    output: &Path,
+    p: &StitchOptions,
+    obs: &dyn Observer,
+    scans: &Arc<Scans>,
+) -> Result<Vec<PathBuf>> {
     p.validate()?;
     // Refuse a forbidden name before the slow part, and every part file
     // before the first is written.
@@ -1469,7 +1662,7 @@ pub fn stitch(
     wait_for_abandoned(|| obs.is_cancelled());
     check(obs)?;
     let result = with_jobs(p.jobs, || {
-        let (reg, kept) = register_keeping(inputs, p, obs)?;
+        let (reg, kept) = register_with(inputs, p, obs, scans)?;
         let groups = timings::time(Step::Layout, || layout_groups(&reg, p));
         let ng = groups.len();
         if ng > 1 {

@@ -64,10 +64,16 @@ pub fn available() -> Option<u64> {
 
 /// `max_mb` megabytes, or [`DEFAULT_SHARE`] of the available memory.
 pub fn budget(max_mb: Option<u64>) -> u64 {
+    budget_holding(max_mb, 0)
+}
+
+/// [`budget`] of a program that already holds `held` bytes counted in it:
+/// the system does not report these as available any more.
+pub fn budget_holding(max_mb: Option<u64>, held: u64) -> u64 {
     match max_mb {
         Some(mb) => mb.saturating_mul(1 << 20),
         None => available()
-            .map(|a| (a as f64 * DEFAULT_SHARE) as u64)
+            .map(|a| (a.saturating_add(held) as f64 * DEFAULT_SHARE) as u64)
             .unwrap_or(FALLBACK_BUDGET),
     }
 }
