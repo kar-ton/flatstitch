@@ -43,7 +43,8 @@ fn scans(name: &str) -> Option<(PathBuf, Vec<PathBuf>)> {
     let dir = std::env::temp_dir().join(format!("fs-ahead-{}-{name}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(dir).unwrap();
+    // As the list keeps them: on Windows without the `\\?\` prefix.
+    let dir = dunce::canonicalize(dir).unwrap();
     let copies = files.iter().map(|f| {
         let p = dir.join(f.file_name().unwrap());
         std::fs::copy(f, &p).unwrap();
