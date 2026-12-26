@@ -160,10 +160,8 @@ impl Scans {
     ) -> Option<R> {
         let mut entries = self.lock();
         let e = entries.get_mut(path)?;
-        if e.stamp.is_none() {
-            // Removed from the list and added again meanwhile.
-            e.stamp = stamp;
-        }
+        // Also false for a scan removed from the list and added again
+        // meanwhile: its thumbnail has yet to be made for the new row.
         (e.stamp == stamp).then(|| f(e))
     }
 

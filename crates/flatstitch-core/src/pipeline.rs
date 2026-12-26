@@ -638,8 +638,9 @@ enum Purpose {
     /// A stitch: the first error ends it.
     Stitch,
     /// The window, before the user asks for a stitch: what cannot be done
-    /// is left for the stitch to report.
-    Ahead,
+    /// is left for the stitch to report. Keeps at most so many bytes of
+    /// pixels.
+    Ahead { pixels: u64 },
 }
 
 /// Ш-7, in two steps. Decoding and reducing, single-threaded inside, run
@@ -657,8 +658,16 @@ fn complete(
     purpose: Purpose,
     mut searched: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
-    let ahead = purpose == Purpose::Ahead;
+    let limit = match purpose {
+        Purpose::Stitch => None,
+        Purpose::Ahead { pixels } => Some(pixels),
+    };
+    let ahead = limit.is_some();
     let stamps = scans.begin(paths);
+    if limit.is_some_and(|l| scans.held() > l) {
+        // Left by a cancelled stitch, whose own limit is the memory budget.
+        scans.drop_pixels();
+    }
     let search = Search {
         detector: p.detector,
         max: p.max_features,
@@ -732,8 +741,8 @@ fn complete(
         );
         let busy = largest(&sift_needs).max(largest(&decode_needs).saturating_mul(at_once as u64));
         let mut to_keep = budget.saturating_sub(busy);
-        if ahead {
-            to_keep = to_keep.min(AHEAD_PIXELS.saturating_sub(scans.held()));
+        if let Some(limit) = limit {
+            to_keep = to_keep.min(limit.saturating_sub(scans.held()));
         }
         let kept_bytes = Arc::new(Mutex::new(0u64));
         let one = |&k: &usize| {
@@ -882,7 +891,10 @@ pub fn search_ahead(
     wait_for_abandoned(|| obs.is_cancelled());
     check(obs)?;
     let r = with_jobs(p.jobs, || {
-        complete(paths, p, obs, scans, Purpose::Ahead, |_| Ok(()))
+        let purpose = Purpose::Ahead {
+            pixels: AHEAD_PIXELS,
+        };
+        complete(paths, p, obs, scans, purpose, |_| Ok(()))
     });
     flatstitch_simd::release_free_memory();
     r
@@ -1717,6 +1729,41 @@ mod tests {
         };
         assert!(run(StitchError::NeedTwoImages));
         assert!(!run(StitchError::Cancelled));
+    }
+
+    /// Ш-8: a stitch may keep as many pixels as its memory budget allows.
+    /// Cancelled, it must not leave them to a program that only waits.
+    #[test]
+    fn cancelled_stitch_leaves_no_more_than_the_limit() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/grid4_rgb8");
+        let paths: Vec<PathBuf> = (0..4).map(|k| dir.join(format!("tile_0{k}.png"))).collect();
+        if !paths.iter().all(|p| p.exists()) {
+            eprintln!("skipped: run tests/tools/gen_fixtures.py first");
+            return;
+        }
+        let p = StitchOptions {
+            downscale: Downscale::Factor(2.0),
+            ..StitchOptions::default()
+        };
+        let scans = Arc::<Scans>::default();
+        let one = 820 * 620 * 3;
+        // Cancelled at the first tile, and again when all are searched.
+        for stop_at in [0, 3] {
+            let r = complete(&paths, &p, &NoObserver, &scans, Purpose::Stitch, |k| {
+                if k == stop_at {
+                    Err(StitchError::Cancelled)
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(matches!(r, Err(StitchError::Cancelled)));
+            wait_for_abandoned(|| false);
+            assert_eq!(scans.held(), 4 * one, "nothing to limit");
+            let ahead = Purpose::Ahead { pixels: 2 * one };
+            complete(&paths, &p, &NoObserver, &scans, ahead, |_| Ok(())).unwrap();
+            assert!(scans.held() <= 2 * one, "{} bytes held", scans.held());
+            scans.keep_only(&[]);
+        }
     }
 
     #[test]
