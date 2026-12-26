@@ -2,6 +2,7 @@
 //! settings and config, the file list, the background stitch job,
 //! previews, languages. Each GUI (egui, GTK, Qt) is a thin view on this.
 
+pub mod ahead;
 pub mod config;
 pub mod controller;
 pub mod files;

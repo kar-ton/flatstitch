@@ -26,6 +26,7 @@ pub mod preview;
 pub mod ransac;
 pub mod register;
 pub mod rng;
+pub mod scans;
 pub mod tiff_out;
 pub mod timings;
 pub mod verify;
@@ -34,5 +35,7 @@ pub use error::{Result, StitchError};
 pub use geometry::{Point, Rigid};
 pub use graph::{Edge, Poses};
 pub use pipeline::{
-    stitch, wait_for_abandoned, Background, Downscale, NoObserver, Observer, Stage, StitchOptions,
+    search_ahead, stitch, stitch_with, wait_for_abandoned, Background, Downscale, NoObserver,
+    Observer, Stage, StitchOptions,
 };
+pub use scans::Scans;
