@@ -1,4 +1,4 @@
-.TH FLATSTITCH 1 "2026-12-20" "flatstitch 2.0" "User Commands"
+.TH FLATSTITCH 1 "2026-12-27" "flatstitch 2.0" "User Commands"
 .SH NAME
 flatstitch \- stitch flat scanned images into one seamless TIFF
 .SH SYNOPSIS
@@ -18,13 +18,17 @@ separate parts (\fIname\fR_part1.tiff, \fIname\fR_part2.tiff, ...).
 .TP
 .BR \-o ", " \-\-output " " \fIFILE\fR
 Output TIFF. Default: stitched.tiff next to the first input, or the next
-free stitched_N.tiff; an existing file is never overwritten by default.
+free stitched_N.tiff.
+.TP
+.B \-\-overwrite
+Replace the output file if it exists. An input scan is never replaced.
 .TP
 .BR \-\-detector " " sift|orb
 Feature detector (default sift).
 .TP
-.BR \-\-downscale " " \fIF\fR
-Downscale factor used only for feature detection.
+.BR \-\-downscale " " auto|\fIF\fR
+Downscale factor used only for feature detection (default auto: about
+2 megapixels per scan).
 .TP
 .BR \-\-min\-inliers " " \fIN\fR
 Minimum matches for two scans to count as overlapping (default 12).
@@ -48,7 +52,14 @@ Fill for canvas areas no scan covers (default transparent, with alpha).
 Do not turn the finished sheet by a multiple of 90 degrees.
 .TP
 .BR \-\-jobs " " \fIN\fR
-Parallel workers (default: all CPU cores).
+Worker threads (default: all CPU cores).
+.TP
+.BR \-\-max\-memory " " \fISIZE\fR
+Memory to use, in megabytes or with M or G, e.g. 4G (default: 70% of what
+is free).
+.TP
+.B \-\-timings
+Print the time and calls of every processing stage after the run.
 .TP
 .BR \-\-lang " " \fICODE\fR
 Interface language: de, en, es, fr, it, ja, pl, pt_BR, uk, zh_CN.

@@ -2,8 +2,48 @@
 
 ## 2.0.0 (unreleased; 2.0.0-alpha.1 on branch `rust-port`)
 
-Rewritten in Rust. The options and the settings file are the same as in
-1.1.0; the picture and the file differ as described here.
+Rewritten in Rust. The options and settings of 1.1.0 still work, some with
+new defaults; the picture and the file differ as described here.
+
+### Correct results
+
+- **False links:** every link between two scans is now checked by comparing
+  the pixels of their overlap. Repeated labels no longer join unrelated
+  drawings or shift the layout; an overlap too small or blank to check
+  gives a warning and is not used.
+- **Mixed scans:** grey, RGB and RGBA, 8 and 16 bits can be stitched
+  together.
+- **Seams:** a scan's weight now falls with the distance to its edge, also
+  when it is not tilted. White scanner margins no longer show as a strip
+  in the middle of the result.
+- **Turned scans** no longer land half a pixel or more off.
+- **Print scale:** resolution (dpi) and colour profile of the scans are kept
+  in the result; scans that differ in them give a warning.
+- **Same folder again:** earlier results in it are skipped instead of being
+  stitched in.
+- **No accidental overwriting:** an existing output file is replaced only
+  with the new `--overwrite`, an input scan never.
+- **Safe writing:** the result appears under its name only when complete, so
+  a failure or a cancellation leaves the previous file as it was.
+- Numeric options out of range are refused with exit code 2.
+
+### Speed and memory
+
+- **9 to 13 times faster:** 4 A4 scans at 300 dpi in 0.5 s instead of 4.5 s,
+  12 in 1.2 s instead of 16.6 s (1.1.0 and this version on the same
+  i7-14700KF).
+- `--downscale` is `auto` by default: features are searched on copies of
+  about 2 megapixels, and again at twice the resolution for a scan left
+  without links. `--max-features` is 2000 instead of 8000, and
+  `--reproj-thresh` is in pixels of the original scan.
+- **Memory limit:** the number of scans processed at once follows the free
+  memory; `--max-memory` sets the limit (default 70 % of what is free).
+- **Smaller files:** `--compression` is `zlib` (Deflate) by default, 12–17 %
+  smaller than LZW; `--compression lzw` gives the old format.
+- **`--jobs`** now sets worker threads for all stages instead of processes.
+- **`--timings`** prints the time of every stage.
+
+### Interface and packages
 
 - **Windows:** `.msi` installer and portable `.zip`; long and non-Latin
   paths supported.
@@ -22,20 +62,6 @@ Rewritten in Rust. The options and the settings file are the same as in
   as they are added, so pressing "Stitch" leaves only matching and
   blending; the preview of the result appears together with the file. Until
   then the scans may take up to 1 GB of memory.
-- **Faster at the same memory:** 4 scans of 8 MP in 2.24 s instead of
-  3.25 s.
-- **`--jobs`** now sets worker threads (pair matching, blending, TIFF
-  compression) instead of processes.
-
-- **Seams:** a scan's weight now falls with the distance to its edge, also
-  when it is not tilted. White scanner margins no longer show as a strip
-  in the middle of the result.
-- **Smaller files:** `--compression` is `zlib` (Deflate) by default, 12–17 %
-  smaller than LZW; `--compression lzw` gives the old format.
-- **Print scale:** resolution (dpi) and colour profile of the scans are kept
-  in the result; scans that differ in them give a warning.
-- **Safe writing:** the result appears under its name only when complete, so
-  a failure or a cancellation leaves the previous file as it was.
 
 ## 1.1.0
 
