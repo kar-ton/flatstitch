@@ -32,6 +32,14 @@ ignore = true
 
 [advisories]
 yanked = "deny"
+# Temporary, one advisory only. A local program can cut the built-in window
+# off from D-Bus (availability only, no access to files). zbus comes in only
+# through the screen reader support of eframe on Linux; the fix is in
+# zbus 6.9.0, and the newest accesskit_unix (0.24.2) still needs zbus 5.
+# Remove this entry once eframe brings zbus >= 6.9.0.
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "no fixed zbus is reachable through eframe 0.38 yet" },
+]
 
 [bans]
 multiple-versions = "allow"
