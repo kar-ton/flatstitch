@@ -11,6 +11,7 @@ use crate::canvas::Size;
 use crate::cv_threads;
 use crate::error::{Result, StitchError};
 use crate::meta::ScanMeta;
+use crate::timings::{self, Step};
 
 /// Sample type of a tile. Anything other than 8/16-bit unsigned is
 /// normalised to 8 bit on load.
@@ -55,13 +56,15 @@ pub fn load_image(path: &Path) -> Result<Mat> {
 /// [`load_image`] plus the resolution and colour profile the file states,
 /// from the same read.
 pub fn load_with_meta(path: &Path) -> Result<(Mat, ScanMeta)> {
-    let cannot_read = || StitchError::CannotRead(path.to_path_buf());
-    let bytes = std::fs::read(path).map_err(|_| cannot_read())?;
-    let img = match decode_png(&bytes) {
-        Some(img) => img,
-        None => decode_opencv(&bytes)?.ok_or_else(cannot_read)?,
-    };
-    Ok((img, ScanMeta::read(&bytes)))
+    timings::time(Step::Decode, || {
+        let cannot_read = || StitchError::CannotRead(path.to_path_buf());
+        let bytes = std::fs::read(path).map_err(|_| cannot_read())?;
+        let img = match decode_png(&bytes) {
+            Some(img) => img,
+            None => decode_opencv(&bytes)?.ok_or_else(cannot_read)?,
+        };
+        Ok((img, ScanMeta::read(&bytes)))
+    })
 }
 
 /// Ш-4: ordinary PNGs (grey, RGB or RGBA, 8 or 16 bit) through the `png`

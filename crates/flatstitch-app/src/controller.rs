@@ -4,12 +4,17 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use flatstitch_core::preview::Rgb8;
 use flatstitch_i18n::t;
 
-use crate::thumbs::{PreviewLoader, RESULT_SIZE, THUMB_SIZE};
+use crate::ahead::Ahead;
 use crate::{Config, FileList, Job, JobEvent, Settings};
+
+/// How long the settings must stay the same before the features are
+/// searched for again: a number may be changed in many small steps.
+const SETTINGS_DELAY: Duration = Duration::from_millis(400);
 
 /// A message box to show: `(title, body)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +38,7 @@ pub enum Update {
     Thumb(PathBuf, Rgb8),
     /// A listed file could not be read and was taken off the list.
     Removed(PathBuf),
-    /// Preview of the first written file (Err: could not render it).
+    /// Preview of the first written file (Err: there is none).
     ResultPreview(Result<Rgb8, String>),
     /// A line was appended to the log.
     Log(String),
@@ -60,7 +65,9 @@ pub struct Controller {
     pub status: String,
     pub log: String,
     pub written: Vec<PathBuf>,
-    loader: PreviewLoader,
+    ahead: Ahead,
+    /// Of the running job, shown if it succeeds.
+    preview: Option<Rgb8>,
     pending: Vec<Update>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
@@ -84,7 +91,8 @@ impl Controller {
             status: t!("gui.action.status_ready"),
             log: String::new(),
             written: Vec::new(),
-            loader: PreviewLoader::new(move || w()),
+            ahead: Ahead::new(move || w()),
+            preview: None,
             pending: Vec::new(),
             wake,
         }
@@ -122,8 +130,8 @@ impl Controller {
             return Vec::new();
         }
         let added = self.files.add_paths(paths);
-        for p in &added {
-            self.loader.request(p.clone(), THUMB_SIZE);
+        if !added.is_empty() {
+            self.look_ahead(Duration::ZERO);
         }
         // As in v1.1.0: suggest the default name once files are added.
         if !added.is_empty() && self.output.trim().is_empty() {
@@ -135,12 +143,23 @@ impl Controller {
     pub fn remove(&mut self, path: &std::path::Path) {
         if !self.running() {
             self.files.remove(path);
+            self.look_ahead(Duration::ZERO);
         }
     }
 
     pub fn clear(&mut self) {
         if !self.running() {
             self.files.clear();
+            self.look_ahead(Duration::ZERO);
+        }
+    }
+
+    /// Thumbnails and features of the listed files in the background
+    /// (Ш-8). A running job does this itself.
+    fn look_ahead(&self, delay: Duration) {
+        if !self.running() {
+            let options = self.settings.to_options();
+            self.ahead.request(self.files.items(), options, delay);
         }
     }
 
@@ -157,7 +176,12 @@ impl Controller {
         if self.settings != self.saved_settings {
             self.settings.write_to(&mut self.cfg);
             let _ = self.cfg.save_default();
+            let search = |s: &Settings| (s.detector, s.to_options().downscale);
+            let other_features = search(&self.settings) != search(&self.saved_settings);
             self.saved_settings = self.settings.clone();
+            if other_features {
+                self.look_ahead(SETTINGS_DELAY);
+            }
         }
     }
 
@@ -194,7 +218,15 @@ impl Controller {
         self.progress = 0.0;
         self.status = t!("gui.action.status_processing");
         let wake = self.wake.clone();
-        self.job = Some(Job::start(inputs, output, &self.settings, move || wake()));
+        self.preview = None;
+        let ahead = self.ahead.pause();
+        self.job = Some(Job::start_after(
+            inputs,
+            output,
+            &self.settings,
+            ahead,
+            move || wake(),
+        ));
         true
     }
 
@@ -210,10 +242,12 @@ impl Controller {
     /// was cancelled a moment ago.
     pub fn shutdown(&mut self) {
         self.save_settings();
-        self.loader.stop();
-        match self.job.take() {
-            Some(j) => j.stop(),
-            None => flatstitch_core::wait_for_abandoned(|| false),
+        if let Some(j) = &self.job {
+            j.cancel();
+        }
+        self.ahead.stop();
+        if let Some(j) = self.job.take() {
+            j.stop();
         }
     }
 
@@ -221,7 +255,7 @@ impl Controller {
     pub fn poll(&mut self) -> Vec<Update> {
         let mut out = std::mem::take(&mut self.pending);
         self.poll_job(&mut out);
-        self.poll_previews(&mut out);
+        self.poll_thumbs(&mut out);
         out.append(&mut self.pending);
         out
     }
@@ -243,6 +277,7 @@ impl Controller {
                     }
                     out.push(Update::Progress);
                 }
+                JobEvent::Preview(img) => self.preview = Some(img),
                 JobEvent::Finished(o) => finished = Some(o),
             }
         }
@@ -258,9 +293,6 @@ impl Controller {
                 }
                 self.progress = 1.0;
                 self.status = t!("gui.action.status_done");
-                if let Some(first) = paths.first() {
-                    self.loader.request(first.clone(), RESULT_SIZE);
-                }
                 self.written = paths;
                 show_result = true;
                 if !o.warnings.is_empty() {
@@ -290,14 +322,18 @@ impl Controller {
         }
         out.push(Update::Progress);
         out.push(Update::Finished { show_result });
+        let preview = self.preview.take();
+        if show_result {
+            let none = || t!("gui.result.preview_failed");
+            out.push(Update::ResultPreview(preview.ok_or_else(none)));
+        }
+        // What the job left undone, for the next one.
+        self.look_ahead(Duration::ZERO);
     }
 
-    fn poll_previews(&mut self, out: &mut Vec<Update>) {
-        for (path, r) in self.loader.poll() {
-            if self.written.first() == Some(&path) {
-                out.push(Update::ResultPreview(r));
-                continue;
-            }
+    fn poll_thumbs(&mut self, out: &mut Vec<Update>) {
+        let mut unreadable = false;
+        for (path, r) in self.ahead.poll() {
             if !self.files.items().contains(&path) {
                 continue; // removed while loading
             }
@@ -306,6 +342,7 @@ impl Controller {
                 Err(e) => {
                     // As in v1.1.0: unreadable files leave the list with a message.
                     self.files.remove(&path);
+                    unreadable = true;
                     let name = path
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
@@ -318,6 +355,9 @@ impl Controller {
                     }));
                 }
             }
+        }
+        if unreadable {
+            self.look_ahead(Duration::ZERO);
         }
     }
 }
