@@ -5,6 +5,7 @@ members = [
     "crates/flatstitch-i18n",
     "crates/flatstitch-simd",
     "crates/flatstitch-launcher",
+    "crates/flatstitch-update",
     "crates/flatstitch-cli",
     "crates/flatstitch-app",
     "crates/flatstitch-ui",

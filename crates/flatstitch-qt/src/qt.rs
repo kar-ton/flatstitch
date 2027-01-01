@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use flatstitch_app::settings::{BACKGROUNDS, COMPRESSIONS, DETECTORS, INTERPOLATIONS};
 use flatstitch_app::thumbs::{RESULT_SIZE, THUMB_SIZE};
-use flatstitch_app::{help, job, Config, Controller, DialogKind, Update};
+use flatstitch_app::{help, job, Config, Controller, DialogKind, Update, UpdateAction};
 use flatstitch_core::preview::Rgb8;
 use flatstitch_core::Background;
 use flatstitch_i18n::t;
@@ -33,16 +33,25 @@ mod ffi {
     /// One `Update`, flattened. `kind`: 1 thumbnail, 2 removed,
     /// 3 result preview (`flag` = ok), 4 log line, 5 progress/status,
     /// 6 output field, 7 finished (`flag` = show result),
-    /// 8 dialog (`text` title, `body`, `flag` = error).
+    /// 8 dialog (`text` title, `body`, `flag` = error, `info`),
+    /// 9 close the window.
     struct Msg {
         kind: u8,
         path: String,
         text: String,
         body: String,
         flag: bool,
+        info: bool,
         width: u32,
         height: u32,
         rgb: Vec<u8>,
+    }
+
+    /// A button of the update bar; `id` goes back to `update_action`.
+    struct UpdateBtn {
+        id: u8,
+        label: String,
+        enabled: bool,
     }
 
     struct Lang {
@@ -92,6 +101,14 @@ mod ffi {
         fn saved_text(self: &Backend) -> String;
         /// Empty on success, else the error text.
         fn open_folder(self: &Backend) -> String;
+        fn check_updates_on_start(self: &mut Backend);
+        fn check_updates(self: &mut Backend);
+        fn automatic_updates(self: &Backend) -> bool;
+        fn set_automatic_updates(self: &mut Backend, on: bool);
+        /// Text of the update bar; empty: no bar.
+        fn update_text(self: &Backend) -> String;
+        fn update_buttons(self: &Backend) -> Vec<UpdateBtn>;
+        fn update_action(self: &mut Backend, id: u8);
         fn poll(self: &mut Backend) -> Vec<Msg>;
     }
 
@@ -107,7 +124,14 @@ mod ffi {
     }
 }
 
-use ffi::{Lang, Msg, UiSettings};
+use ffi::{Lang, Msg, UiSettings, UpdateBtn};
+
+const ACTIONS: [UpdateAction; 4] = [
+    UpdateAction::Install,
+    UpdateAction::News,
+    UpdateAction::Later,
+    UpdateAction::Restart,
+];
 
 pub struct Backend {
     c: Controller,
@@ -201,6 +225,7 @@ fn msg(kind: u8) -> Msg {
         text: String::new(),
         body: String::new(),
         flag: false,
+        info: false,
         width: 0,
         height: 0,
         rgb: Vec::new(),
@@ -313,6 +338,35 @@ impl Backend {
             None => String::new(),
         }
     }
+    fn check_updates_on_start(&mut self) {
+        self.c.check_updates_on_start();
+    }
+    fn check_updates(&mut self) {
+        self.c.check_updates();
+    }
+    fn automatic_updates(&self) -> bool {
+        self.c.automatic_updates()
+    }
+    fn set_automatic_updates(&mut self, on: bool) {
+        self.c.set_automatic_updates(on);
+    }
+    fn update_text(&self) -> String {
+        self.c.update_bar().map(|b| b.text).unwrap_or_default()
+    }
+    fn update_buttons(&self) -> Vec<UpdateBtn> {
+        let buttons = self.c.update_bar().map(|b| b.buttons).unwrap_or_default();
+        buttons
+            .into_iter()
+            .map(|b| UpdateBtn {
+                id: index_of(&ACTIONS, &b.action) as u8,
+                label: b.label,
+                enabled: b.enabled,
+            })
+            .collect()
+    }
+    fn update_action(&mut self, id: u8) {
+        self.c.update_action(pick(&ACTIONS, id.into()));
+    }
     fn poll(&mut self) -> Vec<Msg> {
         self.c
             .poll()
@@ -353,8 +407,10 @@ impl Backend {
                     m.text = d.title;
                     m.body = d.body;
                     m.flag = d.kind == DialogKind::Error;
+                    m.info = d.kind == DialogKind::Info;
                     m
                 }
+                Update::Close => msg(9),
             })
             .collect()
     }

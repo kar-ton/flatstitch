@@ -10,12 +10,14 @@ pub mod help;
 pub mod job;
 pub mod settings;
 pub mod thumbs;
+mod updates;
 
 pub use config::Config;
 pub use controller::{Controller, Dialog, DialogKind, Update};
 pub use files::FileList;
 pub use job::{Job, JobEvent, LogLevel, Outcome};
 pub use settings::Settings;
+pub use updates::{UpdateAction, UpdateBar, UpdateButton};
 
 use std::path::{Path, PathBuf};
 

@@ -72,6 +72,8 @@ class Window : public QMainWindow {
     build();
   }
 
+  void checkUpdatesOnStart() { backend->check_updates_on_start(); }
+
   void addPaths(const QStringList& paths) {
     rust::Vec<rust::String> v;
     for (const QString& p : paths) v.push_back(rs(p));
@@ -107,7 +109,10 @@ class Window : public QMainWindow {
           if (m.flag) tabs->setCurrentIndex(1);
           break;
         case 8:
-          dialogs.push_back({qs(m.text), qs(m.body), m.flag});
+          dialogs.push_back({qs(m.text), qs(m.body), m.flag, m.info});
+          break;
+        case 9:
+          closing = true;
           break;
         default:  // 5 progress, 6 output: read below
           break;
@@ -121,9 +126,12 @@ class Window : public QMainWindow {
       Pending d = dialogs.takeFirst();
       if (d.error)
         QMessageBox::critical(this, d.title, d.body);
+      else if (d.info)
+        QMessageBox::information(this, d.title, d.body);
       else
         QMessageBox::warning(this, d.title, d.body);
     }
+    if (closing) close();
   }
 
  protected:
@@ -144,7 +152,7 @@ class Window : public QMainWindow {
  private:
   struct Pending {
     QString title, body;
-    bool error;
+    bool error, info;
   };
 
   rust::Box<Backend> backend;
@@ -154,9 +162,11 @@ class Window : public QMainWindow {
   QList<Pending> dialogs;
   QPixmap resultPix;
   bool haveResult = false, resultOk = false;
-  bool building = false;
+  bool building = false, closing = false;
 
   QList<QWidget*> lockWhileRunning;
+  QWidget* updateBar = nullptr;
+  QString updateShown;
   QLabel* countLabel = nullptr;
   QListWidget* listw = nullptr;
   QLabel* dropHint = nullptr;
@@ -216,6 +226,21 @@ class Window : public QMainWindow {
     scroll->setWidgetResizable(true);
     scroll->setWidget(body);
     lay->addWidget(scroll, 1);
+    auto* updates = new QHBoxLayout;
+    auto* check = new QPushButton(T("gui.update.check_button"));
+    // The answer appears in the window behind: close this one.
+    QObject::connect(check, &QPushButton::clicked, &d, [this, &d] {
+      d.accept();
+      backend->check_updates();
+    });
+    updates->addWidget(check);
+    auto* autoCheck = new QCheckBox(T("gui.update.auto_checkbox"));
+    autoCheck->setChecked(backend->automatic_updates());
+    QObject::connect(autoCheck, &QCheckBox::toggled, &d,
+                     [this](bool on) { backend->set_automatic_updates(on); });
+    updates->addWidget(autoCheck);
+    updates->addStretch(1);
+    lay->addLayout(updates);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok);
     for (const auto& [key, url] : {std::pair{"gui.help.github", qs(github_url())},
                                    std::pair{"gui.help.report_bug", qs(issues_url())}}) {
@@ -240,6 +265,12 @@ class Window : public QMainWindow {
 
     auto* central = new QWidget;
     auto* root = new QVBoxLayout(central);
+
+    updateBar = new QWidget;
+    new QHBoxLayout(updateBar);
+    updateBar->setVisible(false);
+    updateShown.clear();
+    root->addWidget(updateBar);
 
     auto* bar = new QHBoxLayout;
     auto button = [&](const char* key, auto slot) {
@@ -526,7 +557,40 @@ class Window : public QMainWindow {
     countLabel->setText(qs(backend->count_text()));
   }
 
+  // The line about a new version, above the toolbar.
+  void syncUpdateBar() {
+    const QString text = qs(backend->update_text());
+    const auto buttons = backend->update_buttons();
+    QString now = text;
+    for (const UpdateBtn& b : buttons) now += '\n' + qs(b.label) + (b.enabled ? '+' : '-');
+    if (now == updateShown) return;
+    updateShown = now;
+    auto* lay = updateBar->layout();
+    // Later: one of these buttons may be in the middle of its click.
+    while (QLayoutItem* item = lay->takeAt(0)) {
+      if (item->widget()) {
+        item->widget()->hide();
+        item->widget()->deleteLater();
+      }
+      delete item;
+    }
+    updateBar->setVisible(!text.isEmpty());
+    if (text.isEmpty()) return;
+    auto* label = new QLabel("<b>" + text.toHtmlEscaped() + "</b>");
+    label->setWordWrap(true);
+    label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    lay->addWidget(label);
+    for (const UpdateBtn& b : buttons) {
+      auto* w = new QPushButton(qs(b.label));
+      w->setEnabled(b.enabled);
+      QObject::connect(w, &QPushButton::clicked, this,
+                       [this, id = b.id] { backend->update_action(id); });
+      lay->addWidget(w);
+    }
+  }
+
   void syncControls() {
+    syncUpdateBar();
     const bool running = backend->running();
     for (QWidget* w : lockWhileRunning) w->setEnabled(!running);
     listw->setEnabled(!running);
@@ -598,6 +662,7 @@ int run(rust::Box<Backend> backend, rust::Vec<rust::String> initial) {
   QStringList paths;
   for (const rust::String& s : initial) paths << qs(s);
   w.addPaths(paths);
+  w.checkUpdatesOnStart();
   // Thumbnails requested before the event loop: make sure they are seen.
   g_wake_pending = false;
   wake();

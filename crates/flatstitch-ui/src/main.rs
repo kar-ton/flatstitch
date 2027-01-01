@@ -97,6 +97,7 @@ impl FlatstitchUi {
         let ctx = cc.egui_ctx.clone();
         let mut c = Controller::new(cfg, move || ctx.request_repaint());
         c.add_paths(&initial);
+        c.check_updates_on_start();
         FlatstitchUi {
             c,
             thumbs: HashMap::new(),
@@ -178,9 +179,32 @@ impl FlatstitchUi {
                 Update::ResultPreview(Err(_)) => self.result_preview_failed = true,
                 Update::Finished { show_result: true } => self.tab = Tab::Result,
                 Update::Dialog(d) => self.dialogs.push(d),
+                Update::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 Update::Log(_) | Update::Progress | Update::Output | Update::Finished { .. } => {}
             }
         }
+    }
+
+    fn update_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(bar) = self.c.update_bar() else {
+            return;
+        };
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(bar.text).strong());
+                if bar.buttons.is_empty() {
+                    ui.spinner();
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    for b in bar.buttons.iter().rev() {
+                        let button = egui::Button::new(b.label.as_str());
+                        if ui.add_enabled(b.enabled, button).clicked() {
+                            self.c.update_action(b.action);
+                        }
+                    }
+                });
+            });
+        });
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -509,6 +533,21 @@ impl FlatstitchUi {
                 .max_height(380.0)
                 .show(ui, |ui| ui.label(t!("gui.help.body")));
             ui.add_space(6.0);
+            let mut check = false;
+            ui.horizontal(|ui| {
+                // The answer appears in the window behind: close this one.
+                check = ui.button(t!("gui.update.check_button")).clicked();
+                let mut on = self.c.automatic_updates();
+                if ui
+                    .checkbox(&mut on, t!("gui.update.auto_checkbox"))
+                    .changed()
+                {
+                    self.c.set_automatic_updates(on);
+                }
+            });
+            if check {
+                self.c.check_updates();
+            }
             ui.horizontal(|ui| {
                 for (label, url) in [
                     (t!("gui.help.github"), help::GITHUB_URL),
@@ -530,6 +569,7 @@ impl FlatstitchUi {
                 .inner
             })
             .inner
+                || check
         });
         if modal.inner || modal.should_close() {
             self.help_open = false;
@@ -581,6 +621,7 @@ impl eframe::App for FlatstitchUi {
 
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(t!("gui.window_title")));
         egui::CentralPanel::default().show(ui, |ui| {
+            self.update_bar(ui);
             self.toolbar(ui);
             self.file_list(ui);
             ui.add_space(4.0);

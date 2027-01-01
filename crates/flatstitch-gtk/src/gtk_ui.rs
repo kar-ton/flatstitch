@@ -8,7 +8,7 @@ use flatstitch_app::settings::{
     INTERPOLATIONS, JOBS_RANGE, MIN_INLIERS_RANGE, SHARPEN_RANGE, SHARPEN_STEP,
 };
 use flatstitch_app::thumbs::THUMB_SIZE;
-use flatstitch_app::{help, job, Config, Controller, Dialog, DialogKind, Update};
+use flatstitch_app::{help, job, Config, Controller, Dialog, DialogKind, Update, UpdateBar};
 use flatstitch_core::preview::Rgb8;
 use flatstitch_core::Background;
 use flatstitch_i18n::t;
@@ -45,6 +45,9 @@ fn file_name(p: &std::path::Path) -> String {
 
 /// Widgets that change after construction. Rebuilt on language switch.
 struct Widgets {
+    update_box: gtk::Box,
+    /// What `update_box` shows now.
+    update_shown: RefCell<Option<UpdateBar>>,
     toolbar: Vec<gtk::Widget>,
     count_label: gtk::Label,
     listbox: gtk::ListBox,
@@ -118,6 +121,10 @@ fn build(state: &Shared) {
         m(root.upcast_ref(), 10);
     }
 
+    let update_box = hbox(6);
+    update_box.set_visible(false);
+    root.append(&update_box);
+
     // Toolbar.
     let bar = hbox(6);
     let add_files = gtk::Button::with_label(&t!("gui.toolbar.add_files"));
@@ -136,8 +143,8 @@ fn build(state: &Shared) {
     {
         let s = state.clone();
         add_files.connect_clicked(move |_| pick_files(&s));
-        let w = window.clone();
-        help_btn.connect_clicked(move |_| show_help(&w));
+        let s = state.clone();
+        help_btn.connect_clicked(move |_| show_help(&s));
         let s = state.clone();
         add_folder.connect_clicked(move |_| pick_folder(&s));
         let s = state.clone();
@@ -515,6 +522,8 @@ fn build(state: &Shared) {
     }
 
     state.borrow_mut().w = Some(Widgets {
+        update_box,
+        update_shown: RefCell::new(None),
         toolbar: vec![
             add_files.upcast(),
             add_folder.upcast(),
@@ -611,11 +620,40 @@ fn sync_rows(state: &Shared) {
     w.count_label.set_text(&c.files.count_text());
 }
 
+/// The line about a new version, above the toolbar.
+fn sync_update_bar(state: &Shared, w: &Widgets, bar: Option<UpdateBar>) {
+    if *w.update_shown.borrow() == bar {
+        return;
+    }
+    while let Some(child) = w.update_box.first_child() {
+        w.update_box.remove(&child);
+    }
+    w.update_box.set_visible(bar.is_some());
+    if let Some(bar) = &bar {
+        let text = gtk::Label::new(Some(&bar.text));
+        text.set_hexpand(true);
+        text.set_xalign(0.0);
+        text.set_wrap(true);
+        text.add_css_class("heading");
+        w.update_box.append(&text);
+        for b in &bar.buttons {
+            let button = gtk::Button::with_label(&b.label);
+            button.set_sensitive(b.enabled);
+            let (s, action) = (state.clone(), b.action);
+            // The answer comes through `on_poll`, which replaces this button.
+            button.connect_clicked(move |_| with_state(&s, |st| st.c.update_action(action)));
+            w.update_box.append(&button);
+        }
+    }
+    w.update_shown.replace(bar);
+}
+
 /// Sensitivity, button label, progress and status from the controller.
 fn sync_controls(state: &Shared) {
     let st = state.borrow();
     let Some(w) = &st.w else { return };
     let running = st.c.running();
+    sync_update_bar(state, w, st.c.update_bar());
     for x in &w.toolbar {
         x.set_sensitive(!running);
     }
@@ -674,6 +712,7 @@ fn show_dialog(window: &gtk::ApplicationWindow, d: &Dialog) {
     let kind = match d.kind {
         DialogKind::Error => gtk::MessageType::Error,
         DialogKind::Warning => gtk::MessageType::Warning,
+        DialogKind::Info => gtk::MessageType::Info,
     };
     let dlg = gtk::MessageDialog::builder()
         .transient_for(window)
@@ -687,9 +726,10 @@ fn show_dialog(window: &gtk::ApplicationWindow, d: &Dialog) {
     dlg.present();
 }
 
-fn show_help(window: &gtk::ApplicationWindow) {
+fn show_help(state: &Shared) {
+    let window = state.borrow().window.clone();
     let dlg = gtk::MessageDialog::builder()
-        .transient_for(window)
+        .transient_for(&window)
         .modal(true)
         .message_type(gtk::MessageType::Other)
         .buttons(gtk::ButtonsType::Ok)
@@ -715,6 +755,23 @@ fn show_help(window: &gtk::ApplicationWindow) {
     if let Ok(area) = dlg.message_area().downcast::<gtk::Box>() {
         area.append(&scroller);
         area.append(&links);
+        let updates = hbox(6);
+        let check = gtk::Button::with_label(&t!("gui.update.check_button"));
+        let auto = gtk::CheckButton::with_label(&t!("gui.update.auto_checkbox"));
+        auto.set_active(state.borrow().c.automatic_updates());
+        updates.append(&check);
+        updates.append(&auto);
+        area.append(&updates);
+        let s = state.clone();
+        auto.connect_toggled(move |b| {
+            with_state(&s, |st| st.c.set_automatic_updates(b.is_active()));
+        });
+        let (s, d) = (state.clone(), dlg.clone());
+        check.connect_clicked(move |_| {
+            // The answer appears in the window behind: close this one.
+            with_state(&s, |st| st.c.check_updates());
+            d.response(gtk::ResponseType::Ok);
+        });
     }
     // Otherwise GTK focuses the selectable text and selects all of it.
     if let Some(ok) = dlg.widget_for_response(gtk::ResponseType::Ok) {
@@ -731,6 +788,7 @@ fn on_poll(state: &Shared) {
     }
     let mut rows_changed = false;
     let mut dialogs = Vec::new();
+    let mut close = false;
     {
         let mut st = state.borrow_mut();
         for u in updates {
@@ -766,6 +824,7 @@ fn on_poll(state: &Shared) {
                     }
                 }
                 Update::Dialog(d) => dialogs.push(d),
+                Update::Close => close = true,
                 Update::Progress | Update::Output => {}
             }
         }
@@ -778,6 +837,9 @@ fn on_poll(state: &Shared) {
     let window = state.borrow().window.clone();
     for d in dialogs {
         show_dialog(&window, &d);
+    }
+    if close {
+        window.close();
     }
 }
 
@@ -916,6 +978,7 @@ fn activate(app: &gtk::Application, cfg: Config, initial: Vec<PathBuf>) {
         });
     }
     add_paths(&state, &initial);
+    state.borrow_mut().c.check_updates_on_start();
     window.present();
 }
 

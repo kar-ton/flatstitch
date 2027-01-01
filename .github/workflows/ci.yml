@@ -289,6 +289,13 @@ jobs:
           # GitHub turns "~" in asset names into "."; list the final names.
           for f in *~*; do mv "$f" "${f//\~/.}"; done
           sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Install minisign
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends minisign
+      - name: Sign the packages
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: sh packaging/ci/sign.sh dist/*.deb dist/*.msi dist/*.zip
       - name: Release notes from CHANGELOG.md
         run: sed -n "/^## ${GITHUB_REF_NAME#v}\$/,/^## /{/^## /d;p}" CHANGELOG.md > notes.md
       - uses: softprops/action-gh-release@v2

@@ -4,6 +4,16 @@
 
 - **Help in the window:** a "Help" button shows the steps, tips for good
   scans, what the messages mean, the version and links to GitHub.
+- **Updates:** once a day, at start, the program asks GitHub for a new
+  version and offers it in a bar above the toolbar: **Update**, **What's
+  new**, **Later**. One click downloads the package for this system, checks
+  the author's digital signature and installs it after you confirm
+  administrator rights. A refusal, a broken download or a wrong signature
+  leaves the installed version as it was. "Help" has a button to check at
+  once and a switch for the daily check. The portable Windows version opens
+  the download page instead. Version 2.0.0 cannot do this yet: install this
+  one by hand.
+- The `flatstitch` Debian package now depends on `curl`.
 
 ## 2.0.0
 

@@ -1,0 +1,2 @@
+This file tells flatstitch that it was installed by its .msi package and
+may update itself. The portable version does not have it.

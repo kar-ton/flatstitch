@@ -10,7 +10,8 @@ use flatstitch_core::preview::Rgb8;
 use flatstitch_i18n::t;
 
 use crate::ahead::Ahead;
-use crate::{Config, FileList, Job, JobEvent, Settings};
+use crate::updates::{self, Updates};
+use crate::{Config, FileList, Job, JobEvent, Settings, UpdateAction, UpdateBar};
 
 /// How long the settings must stay the same before the features are
 /// searched for again: a number may be changed in many small steps.
@@ -28,6 +29,7 @@ pub struct Dialog {
 pub enum DialogKind {
     Error,
     Warning,
+    Info,
 }
 
 /// What changed since the last poll, for toolkits that update widgets
@@ -51,6 +53,8 @@ pub enum Update {
         show_result: bool,
     },
     Dialog(Dialog),
+    /// Close the window as if the user did: an update takes over.
+    Close,
 }
 
 pub struct Controller {
@@ -69,6 +73,7 @@ pub struct Controller {
     /// Of the running job, shown if it succeeds.
     preview: Option<Rgb8>,
     pending: Vec<Update>,
+    updates: Updates,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -94,6 +99,7 @@ impl Controller {
             ahead: Ahead::new(move || w()),
             preview: None,
             pending: Vec::new(),
+            updates: Updates::new(wake.clone()),
             wake,
         }
     }
@@ -185,6 +191,43 @@ impl Controller {
         }
     }
 
+    /// Call once when the window opens: looks for a new version if it is
+    /// time to. Not part of `new`, which must not use the network.
+    pub fn check_updates_on_start(&mut self) {
+        self.updates.on_start(&self.cfg, &mut self.pending);
+        if !self.pending.is_empty() {
+            (self.wake)();
+        }
+    }
+
+    /// "Check for updates" pressed.
+    pub fn check_updates(&mut self) {
+        self.updates.check(true);
+        self.pending.push(Update::Progress);
+        (self.wake)();
+    }
+
+    pub fn automatic_updates(&self) -> bool {
+        updates::automatic(&self.cfg)
+    }
+
+    pub fn set_automatic_updates(&mut self, on: bool) {
+        updates::set_automatic(&mut self.cfg, on);
+    }
+
+    /// What to show above the toolbar, if anything.
+    pub fn update_bar(&self) -> Option<UpdateBar> {
+        self.updates.bar(self.running())
+    }
+
+    /// A button of the update bar was pressed.
+    pub fn update_action(&mut self, action: UpdateAction) {
+        let stitching = self.running();
+        self.updates.act(action, stitching, &mut self.pending);
+        self.pending.push(Update::Progress);
+        (self.wake)();
+    }
+
     /// Switch the interface language; the toolkit then relabels widgets.
     pub fn switch_language(&mut self, code: &str) {
         crate::switch_language(&mut self.cfg, code);
@@ -197,6 +240,14 @@ impl Controller {
     /// job cannot start.
     pub fn start(&mut self) -> bool {
         if self.running() {
+            return false;
+        }
+        if self.updates.installing() {
+            self.pending.push(Update::Dialog(Dialog {
+                title: t!("gui.update.title"),
+                body: t!("gui.update.busy"),
+                kind: DialogKind::Warning,
+            }));
             return false;
         }
         if let Some((title, body)) = crate::validate(&self.files) {
@@ -256,6 +307,7 @@ impl Controller {
         let mut out = std::mem::take(&mut self.pending);
         self.poll_job(&mut out);
         self.poll_thumbs(&mut out);
+        self.updates.poll(&mut self.cfg, &mut out);
         out.append(&mut self.pending);
         out
     }

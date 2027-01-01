@@ -154,7 +154,7 @@ Version: $VERSION
 Section: graphics
 Priority: optional
 Architecture: $ARCH
-Depends: $DEPS
+Depends: $DEPS, curl
 Recommends: flatstitch-gtk
 Suggests: flatstitch-qt
 Installed-Size: @SIZE@

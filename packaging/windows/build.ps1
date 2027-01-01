@@ -77,7 +77,7 @@ if (-not $NoMsi) {
     # is split by PowerShell into "Icon=" and the path.
     wix build $wxs -arch x64 -ext WixToolset.UI.wixext `
         -d "Version=$msiVersion" -d "Dist=$dist" -d "Icon=$icon" `
-        -d "LicenseRtf=$licenseRtf" -o $msi
+        -d "LicenseRtf=$licenseRtf" -d "Here=$PSScriptRoot" -o $msi
     if ($LASTEXITCODE) { throw "wix build failed" }
     Write-Host "built $msi"
 }
