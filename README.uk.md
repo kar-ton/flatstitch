@@ -28,10 +28,10 @@
 **Linux (Ubuntu 22.04+, Linux Mint 21+, Debian 12).** На сторінці
 [Releases](https://github.com/kar-ton/flatstitch/releases) завантажте
 `flatstitch` та інтерфейс для своєї оболонки; систему вказує частина
-назви після `~` (`~ubuntu24.04`, `~ubuntu22.04`, `~deb12`):
+назви наприкінці (`ubuntu24.04`, `ubuntu22.04`, `deb12`):
 
 ```bash
-sudo apt install ./flatstitch_*~ubuntu24.04_amd64.deb ./flatstitch-gtk_*~ubuntu24.04_amd64.deb
+sudo apt install ./flatstitch_*ubuntu24.04_amd64.deb ./flatstitch-gtk_*ubuntu24.04_amd64.deb
 ```
 
 | Пакет | Що містить |

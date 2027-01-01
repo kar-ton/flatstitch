@@ -273,6 +273,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: deb-*
@@ -284,9 +285,15 @@ jobs:
           path: dist
       - name: Checksums
         working-directory: dist
-        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: |
+          # GitHub turns "~" in asset names into "."; list the final names.
+          for f in *~*; do mv "$f" "${f//\~/.}"; done
+          sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release notes from CHANGELOG.md
+        run: sed -n "/^## ${GITHUB_REF_NAME#v}\$/,/^## /{/^## /d;p}" CHANGELOG.md > notes.md
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: notes.md
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

@@ -28,10 +28,10 @@ command line, 10 languages.
 **Linux (Ubuntu 22.04+, Linux Mint 21+, Debian 12).** From
 [Releases](https://github.com/kar-ton/flatstitch/releases) download
 `flatstitch` and the interface for your desktop, matching your system
-by the part after `~` (`~ubuntu24.04`, `~ubuntu22.04`, `~deb12`):
+by the end of the name (`ubuntu24.04`, `ubuntu22.04`, `deb12`):
 
 ```bash
-sudo apt install ./flatstitch_*~ubuntu24.04_amd64.deb ./flatstitch-gtk_*~ubuntu24.04_amd64.deb
+sudo apt install ./flatstitch_*ubuntu24.04_amd64.deb ./flatstitch-gtk_*ubuntu24.04_amd64.deb
 ```
 
 | Package | Contains |
