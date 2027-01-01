@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 - **Help in the window:** a "Help" button shows the steps, tips for good
   scans, what the messages mean, the version and links to GitHub.
@@ -13,7 +13,9 @@
   once and a switch for the daily check. The portable Windows version opens
   the download page instead. Version 2.0.0 cannot do this yet: install this
   one by hand.
-- The `flatstitch` Debian package now depends on `curl`.
+- **Debian packages:** the `flatstitch` package now names the libraries its
+  built-in window needs. On a system without them the window did not open.
+  It also depends on `curl`, for the updates.
 
 ## 2.0.0
 
