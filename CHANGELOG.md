@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (unreleased; 2.0.0-alpha.1 on branch `rust-port`)
+## 2.0.0
 
 Rewritten in Rust. The options and settings of 1.1.0 still work, some with
 new defaults; the picture and the file differ as described here.

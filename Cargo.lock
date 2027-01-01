@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "flatstitch-app"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "dunce",
  "flatstitch-core",
@@ -1216,7 +1216,7 @@ dependencies = [
 
 [[package]]
 name = "flatstitch-cli"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "clap",
  "embed-resource",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "flatstitch-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "dunce",
  "flatstitch-i18n",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "flatstitch-gtk"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "async-channel",
  "flatstitch-app",
@@ -1264,14 +1264,14 @@ dependencies = [
 
 [[package]]
 name = "flatstitch-i18n"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "flatstitch-launcher"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "embed-resource",
  "serde_json",
@@ -1279,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "flatstitch-qt"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -1291,11 +1291,11 @@ dependencies = [
 
 [[package]]
 name = "flatstitch-simd"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 
 [[package]]
 name = "flatstitch-ui"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "eframe",
  "embed-resource",
