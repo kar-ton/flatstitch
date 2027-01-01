@@ -8,6 +8,9 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -198,6 +201,33 @@ class Window : public QMainWindow {
     backend->set_settings(s);
   }
 
+  void showHelp() {
+    QDialog d(this);
+    d.setWindowTitle(qs(help_title()));
+    d.resize(680, 560);
+    auto* lay = new QVBoxLayout(&d);
+    auto* body = new QLabel(T("gui.help.body"));
+    body->setTextFormat(Qt::PlainText);
+    body->setWordWrap(true);
+    body->setMargin(6);
+    body->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    body->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(body);
+    lay->addWidget(scroll, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok);
+    for (const auto& [key, url] : {std::pair{"gui.help.github", qs(github_url())},
+                                   std::pair{"gui.help.report_bug", qs(issues_url())}}) {
+      auto* b = buttons->addButton(T(key), QDialogButtonBox::ActionRole);
+      b->setToolTip(url);
+      QObject::connect(b, &QPushButton::clicked, &d, [u = url] { QDesktopServices::openUrl(QUrl(u)); });
+    }
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    lay->addWidget(buttons);
+    d.exec();
+  }
+
   // Builds (or, after a language switch, rebuilds) the whole window.
   void build() {
     building = true;
@@ -236,6 +266,9 @@ class Window : public QMainWindow {
     bar->addStretch(1);
     countLabel = new QLabel;
     bar->addWidget(countLabel);
+    auto* helpBtn = new QPushButton(T("gui.help.button"));
+    QObject::connect(helpBtn, &QPushButton::clicked, this, [this] { showHelp(); });
+    bar->addWidget(helpBtn);
     root->addLayout(bar);
 
     auto* langRow = new QHBoxLayout;

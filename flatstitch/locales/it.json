@@ -142,5 +142,9 @@
   "gui.dialog.warnings_title": "Completato con avvisi",
   "gui.background.white": "bianco",
   "gui.background.black": "nero",
-  "gui.error.internal": "Errore interno: {error}"
+  "gui.error.internal": "Errore interno: {error}",
+  "gui.help.button": "Aiuto",
+  "gui.help.github": "Pagina GitHub",
+  "gui.help.report_bug": "Segnala un problema",
+  "gui.help.body": "Come unire le scansioni\n1. Aggiungi le scansioni con «Aggiungi file...» o trascinale nella finestra. L'ordine non ha importanza.\n2. Controlla dove verrà salvato il risultato in «Salva come».\n3. Premi «Unisci». L'immagine finita appare nella scheda «Risultato».\n\nCome ottenere un buon risultato\n• Scansiona a 300 dpi: dà il risultato migliore e una scala 1:1.\n• Le scansioni vicine devono sovrapporsi del 15–30%.\n• La sovrapposizione deve contenere linee o testo: un margine vuoto non si può abbinare.\n• Tieni il foglio dritto, inclinato al massimo di 1–2°.\n• Salva ogni scansione in un file a sé: di un TIFF con più pagine viene letta solo la prima.\n\nChe cosa significano i messaggi\n• «Non è stato possibile far corrispondere nessuna coppia di immagini»: le scansioni non si sovrappongono o la sovrapposizione ha troppo pochi dettagli. Ripeti la scansione con una sovrapposizione maggiore.\n• «Le immagini formano gruppi disconnessi»: alcune scansioni non hanno dettagli in comune con le altre. Ogni gruppo viene salvato come file separato.\n• «L'area comune è quasi vuota»: il programma non ha potuto verificare che due scansioni siano vicine e non le ha collegate direttamente.\n• «Pixel privi di qualsiasi sorgente»: sottili cunei vuoti ai bordi dovuti all'inclinazione delle scansioni. Tieni i fogli più dritti."
 }

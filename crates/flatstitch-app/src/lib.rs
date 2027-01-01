@@ -6,6 +6,7 @@ pub mod ahead;
 pub mod config;
 pub mod controller;
 pub mod files;
+pub mod help;
 pub mod job;
 pub mod settings;
 pub mod thumbs;

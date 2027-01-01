@@ -142,5 +142,9 @@
   "gui.dialog.warnings_title": "Terminado con advertencias",
   "gui.background.white": "blanco",
   "gui.background.black": "negro",
-  "gui.error.internal": "Error interno: {error}"
+  "gui.error.internal": "Error interno: {error}",
+  "gui.help.button": "Ayuda",
+  "gui.help.github": "Página en GitHub",
+  "gui.help.report_bug": "Informar de un problema",
+  "gui.help.body": "Cómo unir escaneos\n1. Añada los escaneos con «Añadir archivos...» o arrástrelos a la ventana. El orden no importa.\n2. Compruebe dónde se guardará el resultado en «Guardar como».\n3. Pulse «Unir». La imagen terminada aparece en la pestaña «Resultado».\n\nCómo obtener un buen resultado\n• Escanee a 300 dpi: se obtiene el mejor resultado y una escala 1:1.\n• Los escaneos vecinos deben superponerse un 15–30 %.\n• La superposición debe contener líneas o texto: un margen en blanco no se puede emparejar.\n• Coloque la hoja recta, con una inclinación máxima de 1–2°.\n• Guarde cada escaneo en un archivo propio: de un TIFF de varias páginas solo se lee la primera.\n\nQué significan los mensajes\n• «No se pudo emparejar ningún par de imágenes»: los escaneos no se superponen o hay muy poco detalle en la superposición. Escanee de nuevo con más superposición.\n• «Las imágenes forman grupos desconectados»: algunos escaneos no comparten detalles con el resto. Cada grupo se guarda como un archivo separado.\n• «La zona común está casi vacía»: el programa no pudo comprobar que dos escaneos sean vecinos y no los unió directamente.\n• «Píxeles sin ninguna fuente»: finas cuñas vacías en los bordes por la inclinación de los escaneos. Coloque las hojas más rectas."
 }

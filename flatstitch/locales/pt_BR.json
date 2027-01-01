@@ -142,5 +142,9 @@
   "gui.dialog.warnings_title": "Concluído com avisos",
   "gui.background.white": "branco",
   "gui.background.black": "preto",
-  "gui.error.internal": "Erro interno: {error}"
+  "gui.error.internal": "Erro interno: {error}",
+  "gui.help.button": "Ajuda",
+  "gui.help.github": "Página no GitHub",
+  "gui.help.report_bug": "Relatar um problema",
+  "gui.help.body": "Como unir digitalizações\n1. Adicione as digitalizações com “Adicionar arquivos...” ou arraste-as para a janela. A ordem não importa.\n2. Confira onde o resultado será salvo em “Salvar como”.\n3. Clique em “Unir”. A imagem pronta aparece na aba “Resultado”.\n\nComo obter um bom resultado\n• Digitalize a 300 dpi: é o melhor resultado e a escala fica 1:1.\n• As digitalizações vizinhas devem se sobrepor em 15–30%.\n• A sobreposição precisa ter linhas ou texto: uma margem em branco não pode ser correspondida.\n• Coloque a folha reta, com inclinação de no máximo 1–2°.\n• Salve cada digitalização em um arquivo próprio: de um TIFF de várias páginas só a primeira é lida.\n\nO que significam as mensagens\n• “Não foi possível corresponder nenhum par de imagens”: as digitalizações não se sobrepõem ou há poucos detalhes na sobreposição. Digitalize novamente com mais sobreposição.\n• “As imagens formam grupos desconectados”: algumas digitalizações não têm detalhes em comum com as demais. Cada grupo é salvo como um arquivo separado.\n• “A área comum está quase vazia”: o programa não conseguiu verificar se duas digitalizações são vizinhas e não as ligou diretamente.\n• “Pixels sem nenhuma fonte”: finas cunhas vazias nas bordas por causa da inclinação das digitalizações. Coloque as folhas mais retas."
 }

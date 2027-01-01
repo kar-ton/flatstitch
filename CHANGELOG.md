@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Help in the window:** a "Help" button shows the steps, tips for good
+  scans, what the messages mean, the version and links to GitHub.
+
 ## 2.0.0
 
 Rewritten in Rust. The options and settings of 1.1.0 still work, some with

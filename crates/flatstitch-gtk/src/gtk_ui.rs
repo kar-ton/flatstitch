@@ -8,7 +8,7 @@ use flatstitch_app::settings::{
     INTERPOLATIONS, JOBS_RANGE, MIN_INLIERS_RANGE, SHARPEN_RANGE, SHARPEN_STEP,
 };
 use flatstitch_app::thumbs::THUMB_SIZE;
-use flatstitch_app::{job, Config, Controller, Dialog, DialogKind, Update};
+use flatstitch_app::{help, job, Config, Controller, Dialog, DialogKind, Update};
 use flatstitch_core::preview::Rgb8;
 use flatstitch_core::Background;
 use flatstitch_i18n::t;
@@ -130,10 +130,14 @@ fn build(state: &Shared) {
     bar.append(&add_folder);
     bar.append(&clear);
     bar.append(&count_label);
+    let help_btn = gtk::Button::with_label(&t!("gui.help.button"));
+    bar.append(&help_btn);
     root.append(&bar);
     {
         let s = state.clone();
         add_files.connect_clicked(move |_| pick_files(&s));
+        let w = window.clone();
+        help_btn.connect_clicked(move |_| show_help(&w));
         let s = state.clone();
         add_folder.connect_clicked(move |_| pick_folder(&s));
         let s = state.clone();
@@ -679,6 +683,43 @@ fn show_dialog(window: &gtk::ApplicationWindow, d: &Dialog) {
         .text(&d.title)
         .secondary_text(&d.body)
         .build();
+    dlg.connect_response(|dlg, _| dlg.destroy());
+    dlg.present();
+}
+
+fn show_help(window: &gtk::ApplicationWindow) {
+    let dlg = gtk::MessageDialog::builder()
+        .transient_for(window)
+        .modal(true)
+        .message_type(gtk::MessageType::Other)
+        .buttons(gtk::ButtonsType::Ok)
+        .text(help::title())
+        .build();
+    let body = gtk::Label::new(Some(&t!("gui.help.body")));
+    body.set_wrap(true);
+    body.set_max_width_chars(80);
+    body.set_xalign(0.0);
+    body.set_selectable(true);
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_propagate_natural_height(true);
+    scroller.set_max_content_height(420);
+    scroller.set_child(Some(&body));
+    let links = hbox(6);
+    for (label, url) in [
+        (t!("gui.help.github"), help::GITHUB_URL),
+        (t!("gui.help.report_bug"), help::ISSUES_URL),
+    ] {
+        links.append(&gtk::LinkButton::with_label(url, &label));
+    }
+    if let Ok(area) = dlg.message_area().downcast::<gtk::Box>() {
+        area.append(&scroller);
+        area.append(&links);
+    }
+    // Otherwise GTK focuses the selectable text and selects all of it.
+    if let Some(ok) = dlg.widget_for_response(gtk::ResponseType::Ok) {
+        ok.grab_focus();
+    }
     dlg.connect_response(|dlg, _| dlg.destroy());
     dlg.present();
 }
