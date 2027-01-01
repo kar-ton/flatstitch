@@ -131,6 +131,10 @@ finish() {  # pkgdir pkgname
     echo "built $OUT/${2}_${VERSION}_${ARCH}.deb"
 }
 
+# Loaded by the built-in window at run time, unseen by dpkg-shlibdeps;
+# packaging/ci/clean-window.sh checks the list.
+UI_DEPS="libegl1, libgl1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libxrender1"
+
 # ---- flatstitch ------------------------------------------------------
 P="$WORK/flatstitch"
 install -d "$P/DEBIAN" "$P/usr/bin" "$P/usr/lib/flatstitch" "$P/usr/share/applications" \
@@ -154,7 +158,7 @@ Version: $VERSION
 Section: graphics
 Priority: optional
 Architecture: $ARCH
-Depends: $DEPS, curl
+Depends: $DEPS, $UI_DEPS, curl
 Recommends: flatstitch-gtk
 Suggests: flatstitch-qt
 Installed-Size: @SIZE@
