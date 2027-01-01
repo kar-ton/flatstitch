@@ -319,10 +319,18 @@ pub fn open_containing_folder(path: &Path) -> std::io::Result<()> {
     } else {
         path.parent().map(Path::to_path_buf).unwrap_or_default()
     };
+    open(dir)
+}
+
+/// Open a folder or a web address with the system's program for it.
+pub fn open(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
     let cmd = if cfg!(windows) {
         "explorer"
     } else {
         "xdg-open"
     };
-    std::process::Command::new(cmd).arg(dir).spawn().map(|_| ())
+    std::process::Command::new(cmd)
+        .arg(target)
+        .spawn()
+        .map(|_| ())
 }

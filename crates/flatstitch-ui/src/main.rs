@@ -17,7 +17,7 @@ use flatstitch_app::settings::{
     INTERPOLATIONS, JOBS_RANGE, MIN_INLIERS_RANGE, SHARPEN_RANGE, SHARPEN_STEP,
 };
 use flatstitch_app::thumbs::THUMB_SIZE;
-use flatstitch_app::{job, Config, Controller, Dialog, Update};
+use flatstitch_app::{help, job, Config, Controller, Dialog, Update};
 use flatstitch_core::preview::Rgb8;
 use flatstitch_core::Background;
 use flatstitch_i18n::t;
@@ -40,6 +40,7 @@ struct FlatstitchUi {
     result_preview: Option<TextureHandle>,
     result_preview_failed: bool,
     dialogs: Vec<Dialog>,
+    help_open: bool,
     picker: Option<Receiver<Picked>>,
 }
 
@@ -103,6 +104,7 @@ impl FlatstitchUi {
             result_preview: None,
             result_preview_failed: false,
             dialogs: Vec::new(),
+            help_open: false,
             picker: None,
         }
     }
@@ -214,6 +216,9 @@ impl FlatstitchUi {
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(t!("gui.help.button")).clicked() {
+                    self.help_open = true;
+                }
                 ui.label(self.c.files.count_text());
             });
         });
@@ -492,6 +497,45 @@ impl FlatstitchUi {
         }
     }
 
+    fn help(&mut self, ctx: &egui::Context) {
+        if !self.help_open {
+            return;
+        }
+        let modal = egui::Modal::new(egui::Id::unique("flatstitch-help")).show(ctx, |ui| {
+            ui.set_max_width(640.0);
+            ui.heading(help::title());
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(380.0)
+                .show(ui, |ui| ui.label(t!("gui.help.body")));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                for (label, url) in [
+                    (t!("gui.help.github"), help::GITHUB_URL),
+                    (t!("gui.help.report_bug"), help::ISSUES_URL),
+                ] {
+                    if ui.button(label).on_hover_text(url).clicked() {
+                        if let Err(e) = job::open(url) {
+                            self.dialogs.push(Dialog {
+                                title: url.to_owned(),
+                                body: e.to_string(),
+                                kind: flatstitch_app::DialogKind::Error,
+                            });
+                        }
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.button("OK").clicked()
+                })
+                .inner
+            })
+            .inner
+        });
+        if modal.inner || modal.should_close() {
+            self.help_open = false;
+        }
+    }
+
     fn dialogs(&mut self, ctx: &egui::Context) {
         let Some(d) = self.dialogs.first() else {
             return;
@@ -546,6 +590,7 @@ impl eframe::App for FlatstitchUi {
             ui.add_space(4.0);
             self.tabs(ui);
         });
+        self.help(&ctx);
         self.dialogs(&ctx);
         // Save on change, but not on every frame of a drag.
         if !ctx.input(|i| i.pointer.any_down()) {

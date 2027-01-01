@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use flatstitch_app::settings::{BACKGROUNDS, COMPRESSIONS, DETECTORS, INTERPOLATIONS};
 use flatstitch_app::thumbs::{RESULT_SIZE, THUMB_SIZE};
-use flatstitch_app::{job, Config, Controller, DialogKind, Update};
+use flatstitch_app::{help, job, Config, Controller, DialogKind, Update};
 use flatstitch_core::preview::Rgb8;
 use flatstitch_core::Background;
 use flatstitch_i18n::t;
@@ -54,6 +54,9 @@ mod ffi {
         type Backend;
 
         fn tr(key: &str) -> String;
+        fn help_title() -> String;
+        fn github_url() -> String;
+        fn issues_url() -> String;
         fn languages() -> Vec<Lang>;
         fn current_language() -> String;
         /// 0 detector, 1 background, 2 compression, 3 interpolation.
@@ -116,6 +119,16 @@ fn s(p: &Path) -> String {
 
 fn tr(key: &str) -> String {
     flatstitch_i18n::tr(key, &[])
+}
+
+fn help_title() -> String {
+    help::title()
+}
+fn github_url() -> String {
+    help::GITHUB_URL.into()
+}
+fn issues_url() -> String {
+    help::ISSUES_URL.into()
 }
 
 fn languages() -> Vec<Lang> {

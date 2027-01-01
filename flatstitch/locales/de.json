@@ -142,5 +142,9 @@
   "gui.dialog.warnings_title": "Mit Warnungen abgeschlossen",
   "gui.background.white": "weiß",
   "gui.background.black": "schwarz",
-  "gui.error.internal": "Interner Fehler: {error}"
+  "gui.error.internal": "Interner Fehler: {error}",
+  "gui.help.button": "Hilfe",
+  "gui.help.github": "GitHub-Seite",
+  "gui.help.report_bug": "Problem melden",
+  "gui.help.body": "So fügen Sie Scans zusammen\n1. Fügen Sie Scans mit „Dateien hinzufügen...“ hinzu oder ziehen Sie sie in das Fenster. Die Reihenfolge ist egal.\n2. Prüfen Sie unter „Speichern als“, wo das Ergebnis gespeichert wird.\n3. Klicken Sie auf „Zusammenfügen“. Das fertige Bild erscheint auf der Registerkarte „Ergebnis“.\n\nSo erhalten Sie ein gutes Ergebnis\n• Scannen Sie mit 300 dpi: Das ergibt das beste Ergebnis und den Maßstab 1:1.\n• Benachbarte Scans sollten sich um 15–30 % überlappen.\n• Die Überlappung muss Linien oder Text enthalten: Ein leerer Rand lässt sich nicht zuordnen.\n• Legen Sie das Blatt gerade auf, höchstens 1–2° geneigt.\n• Speichern Sie jeden Scan in einer eigenen Datei: Von einem mehrseitigen TIFF wird nur die erste Seite gelesen.\n\nWas die Meldungen bedeuten\n• „Es konnte kein Bildpaar zugeordnet werden“: Die Scans überlappen sich nicht, oder die Überlappung enthält zu wenige Details. Scannen Sie mit mehr Überlappung neu.\n• „Die Bilder bilden getrennte Gruppen“: Einige Scans haben keine gemeinsamen Details mit den übrigen. Jede Gruppe wird als eigene Datei gespeichert.\n• „Der gemeinsame Bereich ist fast leer“: Das Programm konnte nicht prüfen, ob zwei Scans benachbart sind, und hat sie nicht direkt verbunden.\n• „Pixel ohne jede Quelle“: dünne leere Keile an den Rändern durch geneigte Scans. Legen Sie die Blätter gerader auf."
 }

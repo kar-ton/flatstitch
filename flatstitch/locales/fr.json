@@ -142,5 +142,9 @@
   "gui.dialog.warnings_title": "Terminé avec des avertissements",
   "gui.background.white": "blanc",
   "gui.background.black": "noir",
-  "gui.error.internal": "Erreur interne : {error}"
+  "gui.error.internal": "Erreur interne : {error}",
+  "gui.help.button": "Aide",
+  "gui.help.github": "Page GitHub",
+  "gui.help.report_bug": "Signaler un problème",
+  "gui.help.body": "Comment assembler des numérisations\n1. Ajoutez les numérisations avec « Ajouter des fichiers... » ou faites-les glisser dans la fenêtre. L'ordre n'a pas d'importance.\n2. Vérifiez l'emplacement du résultat dans « Enregistrer sous ».\n3. Cliquez sur « Assembler ». L'image terminée apparaît dans l'onglet « Résultat ».\n\nComment obtenir un bon résultat\n• Numérisez à 300 dpi : c'est le meilleur résultat et une échelle 1:1.\n• Les numérisations voisines doivent se chevaucher de 15–30 %.\n• Le chevauchement doit contenir des lignes ou du texte : une marge vide ne peut pas être mise en correspondance.\n• Posez la feuille bien droite, inclinée de 1–2° au maximum.\n• Enregistrez chaque numérisation dans son propre fichier : seule la première page d'un TIFF multipage est lue.\n\nQue signifient les messages\n• « Aucune paire d'images n'a pu être mise en correspondance » : les numérisations ne se chevauchent pas, ou le chevauchement contient trop peu de détails. Numérisez de nouveau avec un chevauchement plus large.\n• « Les images forment des groupes déconnectés » : certaines numérisations n'ont aucun détail commun avec les autres. Chaque groupe est enregistré dans un fichier séparé.\n• « La zone commune est presque vide » : le programme n'a pas pu vérifier que deux numérisations sont voisines et ne les a pas reliées directement.\n• « Pixels sans aucune source » : de fines zones vides sur les bords, dues à l'inclinaison des numérisations. Posez les feuilles plus droites."
 }

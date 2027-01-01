@@ -142,5 +142,9 @@
   "gui.dialog.warnings_title": "Zakończono z ostrzeżeniami",
   "gui.background.white": "biały",
   "gui.background.black": "czarny",
-  "gui.error.internal": "Błąd wewnętrzny: {error}"
+  "gui.error.internal": "Błąd wewnętrzny: {error}",
+  "gui.help.button": "Pomoc",
+  "gui.help.github": "Strona na GitHubie",
+  "gui.help.report_bug": "Zgłoś problem",
+  "gui.help.body": "Jak połączyć skany\n1. Dodaj skany przyciskiem „Dodaj pliki...” albo przeciągnij je do okna. Kolejność nie ma znaczenia.\n2. Sprawdź w polu „Zapisz jako”, gdzie zostanie zapisany wynik.\n3. Naciśnij „Połącz”. Gotowy obraz pojawi się na karcie „Wynik”.\n\nJak uzyskać dobry wynik\n• Skanuj w rozdzielczości 300 dpi: daje to najlepszy wynik i skalę 1:1.\n• Sąsiednie skany powinny nakładać się na 15–30%.\n• W obszarze nakładania muszą być linie lub tekst: pustego marginesu nie da się dopasować.\n• Kładź arkusz równo, z przechyłem do 1–2°.\n• Zapisuj każdy skan w osobnym pliku: z wielostronicowego pliku TIFF odczytywana jest tylko pierwsza strona.\n\nCo oznaczają komunikaty\n• „Nie udało się dopasować żadnej pary obrazów”: skany się nie nakładają albo we wspólnym obszarze jest za mało szczegółów. Zeskanuj ponownie z większym zakładem.\n• „Obrazy tworzą niepołączone grupy”: część skanów nie ma wspólnych szczegółów z pozostałymi. Każda grupa jest zapisywana jako osobny plik.\n• „Wspólny obszar jest prawie pusty”: program nie mógł sprawdzić, czy dwa skany sąsiadują, i nie połączył ich bezpośrednio.\n• „Piksele bez żadnego źródła”: cienkie puste kliny przy krawędziach z powodu przechyłu skanów. Kładź arkusze równiej."
 }
