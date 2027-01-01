@@ -79,6 +79,40 @@ def unrelated() -> None:
         shutil.rmtree(tmp)
 
 
+def sparse(name: str, labels: list[str], frame: bool) -> None:
+    """2 x A4, 300 dpi, у перекритті (20 %) майже або зовсім нічого немає.
+
+    Шум у кожного скану свій, а смуга перекриття рівна: спільне для двох
+    сканів зерно паперу підказало б зсув, чого на справжніх сканах немає.
+    """
+    seed, tw, th, overlap, tilt = 22, 2480, 3508, 496, 90
+    rng = np.random.default_rng(seed)
+    cv2.setRNGSeed(seed)
+    bw = 2 * tw - overlap
+    base = g.draw_base(bw, th, seed)
+    # Запас tilt: нахил до 1 градуса зсуває край скану на 61 px.
+    x0, x1 = tw - overlap - tilt, tw + tilt
+    base[:, x0:x1] = 245
+    if frame:
+        for y in (150, th - 150):
+            cv2.line(base, (x0, y), (x1, y), (40, 40, 40), 3, cv2.LINE_AA)
+    for k, text in enumerate(labels):
+        y = 250 + int((k + 0.5 + rng.uniform(-0.3, 0.3)) * (th - 500) / len(labels))
+        x = tw - overlap + 120 + int(rng.integers(0, 80))
+        cv2.putText(base, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (50, 50, 50), 2,
+                    cv2.LINE_AA)
+
+    def scan(t: np.ndarray) -> np.ndarray:
+        n = np.zeros(t.shape, np.int16)
+        cv2.randn(n, 0, 5)
+        t = cv2.GaussianBlur(t, (0, 0), 0.7) * (1 + rng.uniform(-0.03, 0.03))
+        return np.clip(t + rng.uniform(-4, 4) + n, 0, 255).astype(np.uint8)
+
+    fresh(name)
+    g.make_set(OUT, name, base, g.grid_layout(bw, th, 2, 1, tw, th, rng, 1.0), (tw, th),
+               ".png", scan)
+
+
 def seam() -> None:
     """Два тайли без нахилу, другий темніший на 20 рівнів; base.png — еталон."""
     d = fresh("seam")
@@ -93,7 +127,9 @@ def seam() -> None:
 
 JOBS = {**{k: (lambda k=k: grid(k)) for k in GRIDS},
         **{k: (lambda k=k: noisy(k)) for k in ("s4n", "s12n", "s30n")},
-        "unrelated": unrelated, "seam": seam}
+        "unrelated": unrelated, "seam": seam,
+        "sparse": lambda: sparse("sparse", ["R12.5", "A-A", "M8x1.25"], True),
+        "blank": lambda: sparse("blank", [], False)}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(JOBS)

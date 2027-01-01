@@ -89,6 +89,9 @@ Full list: `flatstitch --help` (on Linux also `man flatstitch`).
 
 ## Good scans
 
+- **Scan at 300 dpi** for the best result and a 1:1 scale. At 600 dpi the
+  picture has twice as many pixels along each side, and programs that
+  ignore the dpi stored in the file show or print it twice as large.
 - 15–30 % overlap between neighbours, with some detail (lines, text) in
   the overlap — a blank margin cannot be matched.
 - Keep sheets straight (under ~1–2°): bigger tilts leave thin empty

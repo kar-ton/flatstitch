@@ -1,4 +1,4 @@
-.TH FLATSTITCH 1 "2026-12-27" "flatstitch 2.0" "User Commands"
+.TH FLATSTITCH 1 "2027-01-01" "flatstitch 2.0" "User Commands"
 .SH NAME
 flatstitch \- stitch flat scanned images into one seamless TIFF
 .SH SYNOPSIS
@@ -68,6 +68,10 @@ Interface language: de, en, es, fr, it, ja, pl, pt_BR, uk, zh_CN.
 Verbose output.
 .PP
 Run \fBflatstitch \-\-help\fR for the complete list.
+.SH NOTES
+Scan at 300 dpi for the best result and a 1:1 scale. At 600 dpi the picture
+has twice as many pixels along each side, and programs that ignore the dpi
+stored in the file show or print it twice as large.
 .SH EXIT STATUS
 0 on success, 1 when stitching fails, 2 on invalid arguments.
 .SH FILES
