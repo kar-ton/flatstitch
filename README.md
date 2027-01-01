@@ -51,6 +51,11 @@ code-signed, so SmartScreen may warn on first start: **More info → Run
 anyway**; check the file against `SHA256SUMS.txt` from the same release
 (`Get-FileHash file.msi`).
 
+**Updates.** Versions after 2.0.0 ask GitHub for a new release once a day
+and offer it in the window: **Update** downloads the package, checks its
+digital signature and installs it. **Help** has a switch for this and a
+button to check at once. The portable version only opens the download page.
+
 ## Use
 
 **GUI:** run *flatstitch* from the menu, drop in the scans, press

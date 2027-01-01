@@ -100,6 +100,19 @@ The command-line stitcher is `flatstitch` (see flatstitch --help).
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    // First of all: on Linux this runs as root and must do nothing else.
+    if argv
+        .first()
+        .is_some_and(|a| a == flatstitch_update::HELPER_ARG)
+    {
+        return match flatstitch_update::run_helper(&argv[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("flatstitch-gui: {}", e.text());
+                ExitCode::FAILURE
+            }
+        };
+    }
     if argv.iter().any(|a| a == "-h" || a == "--help") {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -127,6 +140,8 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(127);
     };
+    // The same interface again when an update restarts the program.
+    std::env::set_var("FLATSTITCH_GUI", toolkit.to_string());
     exec(&bin, &rest)
 }
 

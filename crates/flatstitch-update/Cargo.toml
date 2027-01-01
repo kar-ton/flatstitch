@@ -1,0 +1,14 @@
+[package]
+name = "flatstitch-update"
+description = "flatstitch: finds, verifies and installs new versions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+minisign-verify = "0.3"
+
+[lints]
+workspace = true

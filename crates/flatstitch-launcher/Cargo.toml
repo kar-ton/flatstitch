@@ -12,6 +12,7 @@ name = "flatstitch-gui"
 path = "src/main.rs"
 
 [dependencies]
+flatstitch-update = { path = "../flatstitch-update" }
 serde_json.workspace = true
 
 [build-dependencies]

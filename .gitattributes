@@ -1,0 +1,2 @@
+# Signed byte for byte: no line-ending conversion on Windows.
+crates/flatstitch-update/tests/data/* -text

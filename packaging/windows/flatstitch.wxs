@@ -1,7 +1,7 @@
 <!--
   flatstitch installer (W-4), WiX Toolset 5. Built by build.ps1, which
   passes: Version (numeric), Dist (folder with the exe files), Icon,
-  LicenseRtf.
+  LicenseRtf, Here (this folder).
   Features: program files + Start menu (required), desktop shortcut and
   flatstitch.exe on PATH (optional), "Open with" for TIFF/PNG/JPEG/BMP.
 -->
@@ -20,6 +20,8 @@
     <Property Id="ARPPRODUCTICON" Value="FlatstitchIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/kar-ton/flatstitch" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <!-- An update passes the folder chosen before (flatstitch-update). -->
+    <Property Id="INSTALLFOLDER" Secure="yes" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <ui:WixUI Id="WixUI_FeatureTree" />
 
@@ -57,6 +59,10 @@
       </Component>
       <Component>
         <File Id="CliExe" Source="$(var.Dist)\flatstitch.exe" />
+      </Component>
+      <!-- Not in the .zip: flatstitch-update tells the two apart by it. -->
+      <Component>
+        <File Source="$(var.Here)\installed-by-msi.txt" />
       </Component>
       <Component>
         <File Source="$(var.Dist)\LICENSE.txt" />
