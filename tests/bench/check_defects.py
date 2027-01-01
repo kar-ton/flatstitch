@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Дефекти К-1...К-5, Ш-7, Я-1, Я-3 готовою програмою. Код виходу 1, якщо є FAIL.
+"""Дефекти К-1...К-5, Ш-7, Я-1, Я-3 і порожнє перекриття готовою програмою. Код виходу 1, якщо є FAIL.
 
     cargo build --release -p flatstitch-cli
     python tests/bench/check_defects.py              # усі
     python tests/bench/check_defects.py K2 K4        # лише вказані
 
-Коди латиницею: K1 = К-1, S7 = Ш-7, Q1 = Я-1, Q3 = Я-3.
-На 2.0.0-alpha.1 (e9d7e75) усі перевірки мають падати.
+Коди латиницею: K1 = К-1, S7 = Ш-7, Q1 = Я-1, Q3 = Я-3, P9 = П-9.
+На 2.0.0-alpha.1 (e9d7e75) усі перевірки мають падати; P9 додано пізніше, там її не запускали.
 """
 import hashlib
 import os
@@ -176,8 +176,17 @@ def q3(t):
     return not bad, "; ".join(bad) or "недопустимі значення відхилено"
 
 
-CHECKS = {"K1": k1, "K2": k2, "K3": k3, "K4": k4, "K5": k5, "S7": s7, "Q1": q1, "Q3": q3}
-NEEDS = {"K1": "unrelated", "K3": "seam", "S7": "s4"}
+def p9(t):
+    """Порожнє перекриття: пояснення й код 1, а не склеєний навмання файл."""
+    r = run(SETS / "blank", "-o", t / "o.tiff")
+    files = [f.name for f in t.iterdir()]
+    ok = r.returncode == 1 and not files and "overlap" in r.stderr
+    return ok, f"порожнє перекриття: код {r.returncode}, файли {files}, {r.stderr.strip()[-90:]!r}"
+
+
+CHECKS = {"K1": k1, "K2": k2, "K3": k3, "K4": k4, "K5": k5, "S7": s7, "Q1": q1, "Q3": q3,
+          "P9": p9}
+NEEDS = {"K1": "unrelated", "K3": "seam", "S7": "s4", "P9": "blank"}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)

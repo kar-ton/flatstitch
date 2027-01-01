@@ -34,7 +34,7 @@ python3 -m venv .venv && .venv/bin/pip install -r tests/tools/requirements.txt
 cargo build --release -p flatstitch-cli
 cargo build --release -p flatstitch-core --example poses
 cargo test --release -p flatstitch-core
-.venv/bin/python tests/bench/check_defects.py          # К-1…К-5, Ш-7, Я-1, Я-3
+.venv/bin/python tests/bench/check_defects.py          # К-1…К-5, Ш-7, Я-1, Я-3, П-9
 .venv/bin/python tests/bench/check_accuracy.py         # П-1, точність
 .venv/bin/python tests/bench/run_bench.py --no-limits  # час і памʼять
 ```

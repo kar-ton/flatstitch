@@ -19,7 +19,7 @@ SETS = ROOT / "target" / "bench-sets"
 POSES = ROOT / "target" / "release" / "examples" / "poses"
 MAX_ERROR_PX = 0.15   # П-1
 FALSE_LINK_PX = 10.0  # звʼязок хибний, якщо кут тайла відхиляється більше
-DEFAULT = ["s4", "s12", "s4n", "s12n", "s30", "s30n"]
+DEFAULT = ["s4", "s12", "s4n", "s12n", "s30", "s30n", "sparse"]
 
 
 def mat(theta, x, y):

@@ -17,9 +17,11 @@ command line, 10 languages.
 - **Sheets turned by 90/180/270°** are handled, and the result is turned
   upright.
 - **Lossless TIFF** (8/16-bit, colour or grey, transparent or white
-  background); never overwrites an existing file.
-- **Fast and lean**: memory depends on the size of the result, not on
-  the number of scans.
+  background) that keeps the scans' resolution, so it prints to scale;
+  an existing file is replaced only with `--overwrite`, a scan never.
+- **Fast**: 4 A4 scans at 300 dpi take 0.5 s, 12 take 1.2 s (i7-14700KF;
+  version 1.1.0 needed 4.5 s and 16.6 s). Memory use is planned ahead and
+  can be limited.
 
 ## Install
 
@@ -72,12 +74,14 @@ flatstitch a.png b.png c.png -o map.tiff
 | `-o, --output` | output TIFF; default `stitched.tiff` (`stitched_2.tiff`, …) next to the first scan |
 | `--detector sift\|orb` | sift (default) is more accurate, orb faster |
 | `--min-inliers N` | points needed to link two scans (12); lower it for low-detail overlaps |
-| `--downscale N` | search features on images N times smaller — faster on huge scans, stitching stays full-size |
+| `--downscale auto\|N` | search features on images N times smaller; auto (default) aims at about 2 megapixels per scan. Stitching stays full-size |
 | `--background transparent\|white\|black` | uncovered corners: alpha channel (default) or painted |
 | `--no-auto-orient` | don't turn the result by 90/180/270° |
 | `--interpolation cubic\|linear\|lanczos4\|nearest` | cubic (default) avoids halos around text |
-| `--compression lzw\|zlib\|none` | TIFF compression |
+| `--compression zlib\|lzw\|none` | lossless TIFF compression (default zlib) |
+| `--overwrite` | replace the output file if it exists; an input scan is never replaced |
 | `--jobs N` | worker threads (default: all cores) |
+| `--max-memory SIZE` | memory to use, e.g. `4G` (default: 70 % of what is free) |
 | `--timings` | print time and calls per processing stage after the run |
 | `--lang`, `-v` | interface language; verbose log |
 
@@ -85,6 +89,9 @@ Full list: `flatstitch --help` (on Linux also `man flatstitch`).
 
 ## Good scans
 
+- **Scan at 300 dpi** for the best result and a 1:1 scale. At 600 dpi the
+  picture has twice as many pixels along each side, and programs that
+  ignore the dpi stored in the file show or print it twice as large.
 - 15–30 % overlap between neighbours, with some detail (lines, text) in
   the overlap — a blank margin cannot be matched.
 - Keep sheets straight (under ~1–2°): bigger tilts leave thin empty
@@ -92,16 +99,25 @@ Full list: `flatstitch --help` (on Linux also `man flatstitch`).
 - **"Images form N disconnected groups"** — some scans found no common
   detail with the rest; each group is saved separately (`_part1.tiff`,
   …). Increase the overlap or lower `--min-inliers`.
+- **A link reported as unreliable** — the overlap is too small or blank to
+  confirm that the two scans belong together, so it is not used.
+- A folder can be stitched again: earlier results of flatstitch in it are
+  skipped.
+- Only the first page of a multi-page TIFF is read; save each scan to a
+  file of its own.
+- Office scanners move the lamp unevenly. On real 300 dpi scans the same
+  line in two scans differed by up to 3 pixels (0.25 mm); rotation and
+  shift cannot remove that.
 
 ## How it works
 
-SIFT/ORB features on every scan → matching of every pair with a
-rigid-transform RANSAC → layout from the reliable pairs, refined by
-bundle adjustment → each scan warped once into its place and blended
-with a sharp distance-based seam → cropped and saved. The method is the
-one of Python 1.1.0; version 2 is a Rust rewrite (4 scans of 8 MP:
-2.24 s instead of 3.25 s) and is checked against 1.1.0's results on
-every change.
+SIFT/ORB features on a reduced copy of every scan → quick selection of
+the pairs that may overlap → matching with a rigid-transform RANSAC →
+every link checked by comparing the pixels of the overlap → layout refined
+by bundle adjustment → scans warped once, blended with a sharp
+distance-based seam and compressed strip by strip. Accuracy is checked on
+synthetic sets with known positions: corners stay within 0.15 px, with no
+false links.
 
 ## Building from source
 
@@ -116,7 +132,7 @@ packaging/deb/build-deb.sh         # .deb files into target/debian/
 ```
 
 Windows: `packaging/windows/build-opencv.ps1`, then
-`packaging/windows/build.ps1`. The parity tests need test data generated
+`packaging/windows/build.ps1`. Some tests need test data generated
 by `tests/tools/` (see `tests/tools/requirements.txt`); without it they
 are skipped. New translations go to `flatstitch/locales/<code>.json`;
 `cargo test -p flatstitch-i18n` checks they are complete.
